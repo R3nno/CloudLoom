@@ -13,6 +13,7 @@
   --cl-text-muted: #687385;
   --cl-accent: #1a73e8;
   --cl-accent-hover: #1557b0;
+  --cl-accent-text: #ffffff;
   --cl-accent-soft: #e8f0fe;
   --cl-danger: #d93025;
   --cl-radius: 12px;
@@ -31,6 +32,7 @@
   --cl-text-muted: #939cad;
   --cl-accent: #4c8dff;
   --cl-accent-hover: #70a4ff;
+  --cl-accent-text: #ffffff;
   --cl-accent-soft: rgba(76, 141, 255, 0.16);
   --cl-danger: #f87171;
   --cl-radius: 12px;
@@ -48,6 +50,7 @@
   --cl-text-muted: #a78bfa;
   --cl-accent: #a855f7;
   --cl-accent-hover: #c084fc;
+  --cl-accent-text: #ffffff;
   --cl-accent-soft: rgba(168, 85, 247, 0.22);
   --cl-danger: #fb7185;
   --cl-radius: 14px;

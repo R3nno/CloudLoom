@@ -12,6 +12,12 @@ export async function fetchStorage(folder = '') {
   return res.json();
 }
 
+export async function fetchStorageStats() {
+  const res = await fetch(`${API_BASE}/api/storage/stats`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
 export async function createFolder(name, folder = '') {
   const params = new URLSearchParams({ name });
   if (folder) params.set('folder', folder);
@@ -123,8 +129,179 @@ export async function revokeShareLink(token) {
   return res.json();
 }
 
-export function getFullShareUrl(downloadPath) {
-  return `${API_BASE}${downloadPath}`;
+export function getFullShareUrl(token) {
+  return `${window.location.origin}/?share=${encodeURIComponent(token)}`;
+}
+
+export async function fetchShareInfo(token) {
+  const res = await fetch(`${API_BASE}/api/shares/${encodeURIComponent(token)}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Share link not found');
+  }
+  return res.json();
+}
+
+export async function downloadSharedFile(token, password = '') {
+  const params = new URLSearchParams();
+  if (password) params.set('password', password);
+  const query = params.toString() ? `?${params}` : '';
+  const res = await fetch(`${API_BASE}/api/shares/${encodeURIComponent(token)}/download${query}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Download failed');
+  }
+  const blob = await res.blob();
+  return blob;
+}
+
+function authHeaders() {
+  const token = localStorage.getItem('cl-token');
+  return token ? { Authorization: `Bearer ${token}` } : {};
+}
+
+export async function fetchAuthStatus() {
+  const res = await fetch(`${API_BASE}/api/auth/status`);
+  if (!res.ok) throw new Error('Failed to check auth status');
+  return res.json();
+}
+
+export async function fetchCurrentUser() {
+  const res = await fetch(`${API_BASE}/api/auth/me`, { headers: authHeaders() });
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function setupAdmin(username, password) {
+  const res = await fetch(`${API_BASE}/api/auth/setup`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Setup failed');
+  }
+  return res.json();
+}
+
+export async function loginUser(username, password) {
+  const res = await fetch(`${API_BASE}/api/auth/login`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    body: JSON.stringify({ username, password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Login failed');
+  }
+  return res.json();
+}
+
+export async function logoutUser() {
+  await fetch(`${API_BASE}/api/auth/logout`, {
+    method: 'POST',
+    headers: authHeaders(),
+  }).catch(() => {});
+  localStorage.removeItem('cl-token');
+}
+
+export async function fetchThemeSettings() {
+  const res = await fetch(`${API_BASE}/api/settings/theme`);
+  if (!res.ok) return null;
+  return res.json();
+}
+
+export async function saveThemeSettings({ theme, accent, custom_css }) {
+  const res = await fetch(`${API_BASE}/api/settings/theme`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ theme, accent, custom_css }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to save theme settings');
+  }
+  return res.json();
+}
+
+export async function fetchUsers() {
+  const res = await fetch(`${API_BASE}/api/auth/users`, { headers: authHeaders() });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to load users');
+  }
+  return res.json();
+}
+
+export async function createUser(username, password, is_admin = false) {
+  const res = await fetch(`${API_BASE}/api/auth/users`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ username, password, is_admin }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to create user');
+  }
+  return res.json();
+}
+
+export async function deleteUser(userId) {
+  const res = await fetch(`${API_BASE}/api/auth/users/${userId}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to delete user');
+  }
+  return res.json();
+}
+
+export async function fetchLooms() {
+  const res = await fetch(`${API_BASE}/api/looms`, { headers: authHeaders() });
+  if (!res.ok) return { looms: [] };
+  return res.json();
+}
+
+export async function createLoom(name, description = '', color = '#6366f1') {
+  const res = await fetch(`${API_BASE}/api/looms`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name, description, color }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to create Loom');
+  }
+  return res.json();
+}
+
+export async function fetchLoomFiles(loomName) {
+  const res = await fetch(`${API_BASE}/api/looms/${encodeURIComponent(loomName)}/files`, {
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to load Loom files');
+  }
+  return res.json();
+}
+
+export async function uploadLoomFile(loomName, file) {
+  const formData = new FormData();
+  formData.append('file', file);
+  const res = await fetch(`${API_BASE}/api/looms/${encodeURIComponent(loomName)}/upload`, {
+    method: 'POST',
+    headers: authHeaders(),
+    body: formData,
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to upload to Loom');
+  }
+  return res.json();
 }
 
 export function getDownloadUrl(filename, folder = '') {
@@ -135,6 +312,33 @@ export function getDownloadUrl(filename, folder = '') {
 
 export function isImageFile(filename) {
   return /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(filename);
+}
+
+export function isVideoFile(filename) {
+  return /\.(mp4|webm|mov|ogg)$/i.test(filename);
+}
+
+export function isAudioFile(filename) {
+  return /\.(mp3|wav|flac|ogg|m4a)$/i.test(filename);
+}
+
+export function isPdfFile(filename) {
+  return /\.pdf$/i.test(filename);
+}
+
+export function isTextFile(filename) {
+  return /\.(txt|md|json|py|js|jsx|ts|tsx|css|html|xml|yml|yaml|csv|log|ini|cfg)$/i.test(filename);
+}
+
+export async function fetchFileContent(filename, folder = '') {
+  const params = new URLSearchParams({ filename });
+  if (folder) params.set('folder', folder);
+  const res = await fetch(`${API_BASE}/api/storage/content?${params}`);
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to read file');
+  }
+  return res.json();
 }
 
 export function formatBytes(bytes) {

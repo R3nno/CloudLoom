@@ -10,8 +10,14 @@ from app.core.config import APP_NAME, APP_VERSION, STORAGE_DIR
 from app.core.database import SessionLocal, init_db
 from app.core.models import TrashItem
 from app.api.shares import router as shares_router
+from app.api.auth import router as auth_router
+from app.api.settings import router as settings_router
+from app.api.looms import router as looms_router
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 app.include_router(shares_router)
+app.include_router(auth_router)
+app.include_router(settings_router)
+app.include_router(looms_router)
 
 ####################################################################################
 # Allows the React frontend (port 5173) to talk to this Python backend (port 8000) #
@@ -26,6 +32,7 @@ app.add_middleware(
 )
 
 # Checks the health of the app in the web-int
+
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "app": APP_NAME, "online": True}
@@ -102,7 +109,7 @@ def upload_file(file: UploadFile, folder: str = ""):
 def download_file(filename: str, folder: str = ""):
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
-    file_path = STORAGE_DIR / filename
+    file_path = STORAGE_DIR / folder / filename
 
     if not file_path.exists() or not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
@@ -194,3 +201,26 @@ def empty_trash(name: str):
             db.commit()
 
     return{"deleted_forever": name, "status": "ok"}
+
+@app.get("/api/storage/stats")
+def storage_stats():
+    total, used, free = shutil.disk_usage(STORAGE_DIR)
+    percent = round((used / total) * 100, 1) if total else 0
+    return {
+        "total_bytes": total,
+        "used_bytes": used,
+        "free_bytes": free,
+        "percent_used": percent,
+    }
+
+@app.get("/api/storage/content")
+def read_file_content(filename: str, folder: str = ""):
+    if "/" in filename or "\\" in filename or ".." in filename or ".." in folder:
+        raise HTTPException(status_code=400, detail="Invalid path")
+    
+    file_path = STORAGE_DIR / folder / filename
+    
+    if not file_path.exists() or not file_path.is_file():
+        raise HTTPException(status_code=404, detail="File not found")
+
+    return {"filename": filename, "content": file_path.read_text(encoding="utf-8", errors="replace")}

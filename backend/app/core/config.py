@@ -8,7 +8,7 @@ from pathlib import Path
 PROJECT_ROOT = Path(__file__).resolve().parents[3]
 
 APP_NAME = "CloudLoom"
-APP_VERSION = "0.1.0"
+APP_VERSION = "0.2.0"
 
 # Where actual user files live on disk (configurable later via .env / Docker)
 STORAGE_DIR = Path(os.getenv("CLOUDLOOM_STORAGE_DIR", PROJECT_ROOT / "storage"))

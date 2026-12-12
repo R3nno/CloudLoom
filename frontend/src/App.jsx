@@ -3,12 +3,14 @@ import {
   ChevronDown,
   ChevronRight,
   Cloud,
+  Code2,
   Copy,
   Download,
   FileText,
   Film,
   Folder,
   FolderPlus,
+  HardDrive,
   Home,
   Image as ImageIcon,
   Info,
@@ -16,7 +18,9 @@ import {
   Link2,
   List,
   Lock,
+  LogOut,
   Music,
+  Palette,
   Plus,
   RefreshCw,
   RotateCcw,
@@ -25,31 +29,77 @@ import {
   Share2,
   Trash2,
   Upload,
+  UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import {
   createFolder,
+  createLoom,
   createShareLink,
+  createUser,
   deleteFromTrash,
   deleteItem,
+  deleteUser,
+  downloadSharedFile,
+  fetchAuthStatus,
+  fetchCurrentUser,
+  fetchFileContent,
+  fetchLoomFiles,
+  fetchLooms,
+  fetchShareInfo,
   fetchShares,
   fetchStorage,
+  fetchStorageStats,
+  fetchThemeSettings,
   fetchTrash,
+  fetchUsers,
   formatBytes,
   getDownloadUrl,
   getFullShareUrl,
+  isAudioFile,
   isImageFile,
+  isPdfFile,
+  isTextFile,
+  isVideoFile,
+  loginUser,
+  logoutUser,
   restoreFromTrash,
   revokeShareLink,
+  saveThemeSettings,
+  setupAdmin,
   uploadFile,
+  uploadLoomFile,
 } from './api';
 
 export default function App() {
+  // Public Share Download Page mode (?share=<token>)
+  const shareToken = new URLSearchParams(window.location.search).get('share');
+  const [publicShare, setPublicShare] = useState(null);
+  const [publicShareError, setPublicShareError] = useState('');
+  const [publicSharePass, setPublicSharePass] = useState('');
+  const [publicDownloading, setPublicDownloading] = useState(false);
+
+  // Auth state
+  const [authReady, setAuthReady] = useState(false);
+  const [needsSetup, setNeedsSetup] = useState(false);
+  const [user, setUser] = useState(null);
+  const [authUsername, setAuthUsername] = useState('');
+  const [authPassword, setAuthPassword] = useState('');
+  const [authError, setAuthError] = useState('');
+  const [themeSavedMsg, setThemeSavedMsg] = useState('');
+
   const [currentFolder, setCurrentFolder] = useState('');
+  const [activeLoom, setActiveLoom] = useState(null);
+  const [looms, setLooms] = useState([]);
+  const [showLoomModal, setShowLoomModal] = useState(false);
+  const [newLoomName, setNewLoomName] = useState('');
+  const [newLoomDesc, setNewLoomDesc] = useState('');
+  const [newLoomColor, setNewLoomColor] = useState('#6366f1');
   const [category, setCategory] = useState('all');
   const [viewMode, setViewMode] = useState('grid');
   const [items, setItems] = useState([]);
+  const [diskStats, setDiskStats] = useState(null);
   const [trashItems, setTrashItems] = useState([]);
   const [shareLinks, setShareLinks] = useState([]);
   const [rootFolders, setRootFolders] = useState([]);
@@ -58,15 +108,26 @@ export default function App() {
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
   const [selected, setSelected] = useState(null);
+  const [previewFile, setPreviewFile] = useState(null);
+  const [previewText, setPreviewText] = useState('');
+  const [previewError, setPreviewError] = useState('');
   const [showInspector, setShowInspector] = useState(false);
   const [dragging, setDragging] = useState(false);
 
   // Menus & Modals
   const [showNewMenu, setShowNewMenu] = useState(false);
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [showSettings, setShowSettings] = useState(false);
   const [settingsTab, setSettingsTab] = useState('appearance');
+
+  // Admin Users state
+  const [usersList, setUsersList] = useState([]);
+  const [usersError, setUsersError] = useState('');
+  const [newUserName, setNewUserName] = useState('');
+  const [newUserPass, setNewUserPass] = useState('');
+  const [newUserAdmin, setNewUserAdmin] = useState(false);
 
   // Share Modal state
   const [shareTarget, setShareTarget] = useState(null);
@@ -94,6 +155,7 @@ export default function App() {
       if (folder === '') {
         setRootFolders(list.filter((i) => i.is_folder));
       }
+      fetchStorageStats().then((stats) => stats && setDiskStats(stats)).catch(() => {});
     } catch (err) {
       setError(err.message);
     } finally {
@@ -127,15 +189,198 @@ export default function App() {
     }
   }
 
+  // Load public share info if ?share=<token> is in the URL
   useEffect(() => {
-    if (category === 'trash') {
+    if (!shareToken) return;
+    fetchShareInfo(shareToken)
+      .then((info) => setPublicShare(info))
+      .catch((err) => setPublicShareError(err.message));
+  }, [shareToken]);
+
+  async function handlePublicDownload(e) {
+    e.preventDefault();
+    if (!publicShare) return;
+    setPublicShareError('');
+    setPublicDownloading(true);
+    try {
+      const blob = await downloadSharedFile(shareToken, publicSharePass);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = publicShare.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      // Refresh remaining download count
+      const updated = await fetchShareInfo(shareToken);
+      setPublicShare(updated);
+    } catch (err) {
+      setPublicShareError(err.message);
+    } finally {
+      setPublicDownloading(false);
+    }
+  }
+
+  // Check auth status + load DB-saved theme on startup
+  useEffect(() => {
+    async function bootstrap() {
+      try {
+        const [status, me, savedTheme] = await Promise.all([
+          fetchAuthStatus(),
+          fetchCurrentUser(),
+          fetchThemeSettings(),
+        ]);
+        setNeedsSetup(status.needs_setup);
+        setUser(me);
+        if (savedTheme) {
+          setTheme(savedTheme.theme || 'light');
+          setAccent(savedTheme.accent || '');
+          setCustomCss(savedTheme.custom_css || '');
+        }
+      } catch {
+        // Backend offline; keep defaults
+      } finally {
+        setAuthReady(true);
+      }
+    }
+    bootstrap();
+  }, []);
+
+  async function handleAuthSubmit(e) {
+    e.preventDefault();
+    setAuthError('');
+    try {
+      const res = needsSetup
+        ? await setupAdmin(authUsername, authPassword)
+        : await loginUser(authUsername, authPassword);
+      localStorage.setItem('cl-token', res.token);
+      setUser(res.user);
+      setNeedsSetup(false);
+      setAuthUsername('');
+      setAuthPassword('');
+    } catch (err) {
+      setAuthError(err.message);
+    }
+  }
+
+  async function loadUsers() {
+    setUsersError('');
+    try {
+      const data = await fetchUsers();
+      setUsersList(data.users || []);
+    } catch (err) {
+      setUsersError(err.message);
+    }
+  }
+
+  async function handleCreateUser(e) {
+    e.preventDefault();
+    if (!newUserName.trim() || !newUserPass) return;
+    setUsersError('');
+    try {
+      await createUser(newUserName.trim(), newUserPass, newUserAdmin);
+      setNewUserName('');
+      setNewUserPass('');
+      setNewUserAdmin(false);
+      await loadUsers();
+    } catch (err) {
+      setUsersError(err.message);
+    }
+  }
+
+  async function handleDeleteUser(id) {
+    if (!window.confirm('Delete this user account?')) return;
+    setUsersError('');
+    try {
+      await deleteUser(id);
+      await loadUsers();
+    } catch (err) {
+      setUsersError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    if (showSettings && settingsTab === 'users' && user?.is_admin) {
+      loadUsers();
+    }
+  }, [showSettings, settingsTab, user]);
+
+  async function handleLogout() {
+    await logoutUser();
+    setUser(null);
+    setShowProfileMenu(false);
+    setShowSettings(false);
+  }
+
+  async function handleSaveThemeToServer() {
+    setThemeSavedMsg('');
+    try {
+      await saveThemeSettings({ theme, accent, custom_css: customCss });
+      setThemeSavedMsg('Saved to server!');
+      setTimeout(() => setThemeSavedMsg(''), 2000);
+    } catch (err) {
+      setThemeSavedMsg(err.message);
+    }
+  }
+
+  async function loadLoomsList() {
+    try {
+      const data = await fetchLooms();
+      setLooms(data.looms || []);
+    } catch {
+      // Looms endpoint not added yet
+    }
+  }
+
+  async function loadLoomWorkspace(loom) {
+    setLoading(true);
+    setError('');
+    try {
+      const data = await fetchLoomFiles(loom.name);
+      setItems(data.files || []);
+    } catch (err) {
+      setError(err.message);
+    } finally {
+      setLoading(false);
+    }
+  }
+
+  async function handleCreateLoom(e) {
+    e.preventDefault();
+    if (!newLoomName.trim()) return;
+    setError('');
+    try {
+      const created = await createLoom(newLoomName.trim(), newLoomDesc.trim(), newLoomColor);
+      setNewLoomName('');
+      setNewLoomDesc('');
+      setShowLoomModal(false);
+      await loadLoomsList();
+      setActiveLoom(created);
+      setCategory('all');
+      setCurrentFolder('');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  useEffect(() => {
+    if (!user) return;
+    loadLoomsList();
+  }, [user]);
+
+  useEffect(() => {
+    if (!user) return;
+    if (activeLoom) {
+      loadLoomWorkspace(activeLoom);
+    } else if (category === 'trash') {
       loadTrash();
     } else if (category === 'shared') {
       loadShares();
     } else {
       loadFiles(currentFolder);
     }
-  }, [currentFolder, category]);
+  }, [currentFolder, category, user, activeLoom]);
 
   // Press "/" to focus search
   useEffect(() => {
@@ -161,9 +406,22 @@ export default function App() {
   useEffect(() => {
     if (accent) {
       document.documentElement.style.setProperty('--cl-accent', accent);
+      // Auto-contrast button text (dark text on bright accents like white/yellow)
+      const hex = accent.replace('#', '');
+      if (hex.length === 6) {
+        const r = parseInt(hex.slice(0, 2), 16);
+        const g = parseInt(hex.slice(2, 4), 16);
+        const b = parseInt(hex.slice(4, 6), 16);
+        const luminance = (0.299 * r + 0.587 * g + 0.114 * b) / 255;
+        document.documentElement.style.setProperty(
+          '--cl-accent-text',
+          luminance > 0.62 ? '#0f172a' : '#ffffff',
+        );
+      }
       localStorage.setItem('cl-accent', accent);
     } else {
       document.documentElement.style.removeProperty('--cl-accent');
+      document.documentElement.style.removeProperty('--cl-accent-text');
       localStorage.removeItem('cl-accent');
     }
   }, [accent]);
@@ -197,9 +455,17 @@ export default function App() {
     setError('');
     try {
       for (const file of fileList) {
-        await uploadFile(file, currentFolder);
+        if (activeLoom) {
+          await uploadLoomFile(activeLoom.name, file);
+        } else {
+          await uploadFile(file, currentFolder);
+        }
       }
-      await loadFiles(currentFolder);
+      if (activeLoom) {
+        await loadLoomWorkspace(activeLoom);
+      } else {
+        await loadFiles(currentFolder);
+      }
     } catch (err) {
       setError(err.message);
     }
@@ -270,6 +536,23 @@ export default function App() {
     setTimeout(() => setCopiedToken(''), 1800);
   }
 
+  const effectiveFolder = activeLoom ? `.looms/${activeLoom.name}` : currentFolder;
+
+  async function openPreview(file) {
+    if (file.is_folder || category === 'trash') return;
+    setPreviewFile(file);
+    setPreviewText('');
+    setPreviewError('');
+    if (isTextFile(file.name)) {
+      try {
+        const res = await fetchFileContent(file.name, effectiveFolder);
+        setPreviewText(res.content || '');
+      } catch (err) {
+        setPreviewError(err.message);
+      }
+    }
+  }
+
   function matchesCategory(item) {
     if (category === 'all' || category === 'trash') return true;
     if (category === 'shared') return false;
@@ -290,8 +573,132 @@ export default function App() {
   const files = filtered.filter((i) => !i.is_folder);
   const totalBytes = items.reduce((sum, i) => sum + (i.size_bytes || 0), 0);
 
+  // Public Share Download Page (no login required!)
+  if (shareToken) {
+    return (
+      <div className="cl-modal-backdrop" style={{ background: 'var(--cl-bg)' }}>
+        <div className="cl-modal" style={{ maxWidth: 420 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="cl-brand-icon">
+              <Cloud size={18} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0 }}>CloudLoom</h3>
+              <div style={{ fontSize: '0.8rem', color: 'var(--cl-text-muted)' }}>
+                Shared File Download
+              </div>
+            </div>
+          </div>
+
+          {publicShareError && (
+            <div className="cl-banner" style={{ marginBottom: 0 }}>{publicShareError}</div>
+          )}
+
+          {!publicShare ? (
+            !publicShareError && <div className="cl-empty" style={{ padding: 24 }}>Loading share link...</div>
+          ) : publicShare.expired || publicShare.limit_reached ? (
+            <div className="cl-settings-card" style={{ textAlign: 'center', padding: 20 }}>
+              <strong>{publicShare.expired ? 'Link Expired' : 'Download Limit Reached'}</strong>
+              <span style={{ fontSize: '0.84rem', color: 'var(--cl-text-muted)' }}>
+                This share link for "{publicShare.filename}" is no longer available.
+              </span>
+            </div>
+          ) : (
+            <form onSubmit={handlePublicDownload} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="cl-settings-card">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <FileText size={22} color="var(--cl-accent)" />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {publicShare.filename}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--cl-text-muted)' }}>
+                      {formatBytes(publicShare.size_bytes)}
+                      {publicShare.downloads_left !== null
+                        ? ` • ${publicShare.downloads_left} download${publicShare.downloads_left === 1 ? '' : 's'} left`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {publicShare.has_password && (
+                <input
+                  className="cl-input"
+                  type="password"
+                  autoFocus
+                  placeholder="Enter password to download"
+                  value={publicSharePass}
+                  onChange={(e) => setPublicSharePass(e.target.value)}
+                  required
+                />
+              )}
+
+              <button type="submit" className="cl-btn cl-btn-primary" disabled={publicDownloading}>
+                <Download size={16} /> {publicDownloading ? 'Downloading...' : 'Download File'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return <div className="cl-empty" style={{ paddingTop: 120 }}>Loading CloudLoom...</div>;
+  }
+
+  if (!user) {
+    return (
+      <div className="cl-modal-backdrop" style={{ background: 'var(--cl-bg)' }}>
+        <form className="cl-modal" style={{ maxWidth: 380 }} onSubmit={handleAuthSubmit}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="cl-brand-icon">
+              <Cloud size={18} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0 }}>CloudLoom</h3>
+              <div style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
+                {needsSetup ? 'Create your Admin account' : 'Sign in to your cloud'}
+              </div>
+            </div>
+          </div>
+
+          {authError && <div className="cl-banner" style={{ marginBottom: 0 }}>{authError}</div>}
+
+          <input
+            className="cl-input"
+            autoFocus
+            placeholder="Username"
+            value={authUsername}
+            onChange={(e) => setAuthUsername(e.target.value)}
+            required
+          />
+          <input
+            className="cl-input"
+            type="password"
+            placeholder="Password"
+            value={authPassword}
+            onChange={(e) => setAuthPassword(e.target.value)}
+            required
+          />
+
+          <button type="submit" className="cl-btn cl-btn-primary">
+            {needsSetup ? 'Create Admin Account' : 'Sign In'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
   return (
-    <div className="cl-app" onClick={() => showNewMenu && setShowNewMenu(false)}>
+    <div
+      className="cl-app"
+      onClick={() => {
+        if (showNewMenu) setShowNewMenu(false);
+        if (showProfileMenu) setShowProfileMenu(false);
+      }}
+    >
       {/* Global Topbar */}
       <header className="cl-topbar">
         <div className="cl-brand">
@@ -351,25 +758,77 @@ export default function App() {
           <span className="cl-kbd">/</span>
         </div>
 
-        {/* Upper right: ONLY Settings + Profile Picture */}
+        {/* Upper right: ONLY Settings + Profile Picture (Google Drive-style popover) */}
         <div className="cl-topbar-right">
           <button
             className="cl-icon-btn"
             title="Settings"
-            onClick={() => setShowSettings(true)}
-          >
-            <Settings size={19} />
-          </button>
-          <button
-            className="cl-avatar-btn"
-            title="Reno (Admin)"
             onClick={() => {
-              setSettingsTab('general');
+              setShowProfileMenu(false);
               setShowSettings(true);
             }}
           >
-            R
+            <Settings size={19} />
           </button>
+
+          <div className="cl-profile-wrap" onClick={(e) => e.stopPropagation()}>
+            <button
+              className="cl-avatar-btn"
+              title={`${user.username}${user.is_admin ? ' (Admin)' : ''}`}
+              onClick={() => setShowProfileMenu((v) => !v)}
+            >
+              {user.username.charAt(0).toUpperCase()}
+            </button>
+
+            {showProfileMenu && (
+              <div className="cl-profile-popover">
+                <div className="cl-profile-card">
+                  <div className="cl-profile-avatar-lg">
+                    {user.username.charAt(0).toUpperCase()}
+                  </div>
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 700, fontSize: '0.96rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <span>{user.username}</span>
+                      {user.is_admin && <span className="cl-badge">Admin</span>}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--cl-text-muted)' }}>
+                      CloudLoom Local Account
+                    </div>
+                  </div>
+                </div>
+
+                <button
+                  className="cl-profile-pill"
+                  onClick={() => {
+                    setShowProfileMenu(false);
+                    setSettingsTab('appearance');
+                    setShowSettings(true);
+                  }}
+                >
+                  <Settings size={16} /> Settings
+                </button>
+
+                <div className="cl-profile-pill" style={{ cursor: 'default' }}>
+                  <HardDrive size={16} />{' '}
+                  {diskStats
+                    ? `${diskStats.percent_used}% full • ${formatBytes(diskStats.free_bytes)} free`
+                    : `${formatBytes(totalBytes)} in folder`}
+                </div>
+
+                <button
+                  className="cl-profile-pill"
+                  style={{ color: 'var(--cl-danger)' }}
+                  onClick={handleLogout}
+                >
+                  <LogOut size={16} /> Sign out
+                </button>
+
+                <div className="cl-profile-footer">
+                  CloudLoom v0.2.0
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 
@@ -394,6 +853,7 @@ export default function App() {
               <button
                 className="cl-tree-label"
                 onClick={() => {
+                  setActiveLoom(null);
                   setCategory('all');
                   setCurrentFolder('');
                   setSelected(null);
@@ -471,26 +931,74 @@ export default function App() {
               <Users size={17} /> Shared with me
             </button>
             <button
-              className={`cl-nav-item ${category === 'trash' ? 'active' : ''}`}
+              className={`cl-nav-item ${!activeLoom && category === 'trash' ? 'active' : ''}`}
               onClick={() => {
+                setActiveLoom(null);
                 setCategory('trash');
                 setCurrentFolder('');
               }}
             >
               <Trash2 size={17} /> Trash
             </button>
+
+            <div className="cl-nav-divider" />
+
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', padding: '4px 10px' }}>
+              <span style={{ fontSize: '0.74rem', fontWeight: 700, textTransform: 'uppercase', letterSpacing: '0.06em', color: 'var(--cl-text-muted)' }}>
+                Looms
+              </span>
+              <button
+                className="cl-icon-btn"
+                style={{ width: 24, height: 24 }}
+                title="Create new Loom workspace"
+                onClick={() => setShowLoomModal(true)}
+              >
+                <Plus size={14} />
+              </button>
+            </div>
+
+            {looms.map((loom) => (
+              <button
+                key={loom.id}
+                className={`cl-nav-item ${activeLoom?.id === loom.id ? 'active' : ''}`}
+                onClick={() => {
+                  setActiveLoom(loom);
+                  setCategory('all');
+                  setCurrentFolder('');
+                  setSelected(null);
+                }}
+              >
+                <span
+                  style={{
+                    width: 10,
+                    height: 10,
+                    borderRadius: '50%',
+                    background: loom.color || 'var(--cl-accent)',
+                    flexShrink: 0,
+                  }}
+                />
+                <span className="cl-folder-name">{loom.name}</span>
+              </button>
+            ))}
           </nav>
 
           <div className="cl-storage-card">
             <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
               <span>Storage</span>
-              <span style={{ color: 'var(--cl-accent)' }}>Local</span>
+              <span style={{ color: 'var(--cl-accent)' }}>
+                {diskStats ? `${diskStats.percent_used}% full` : 'Local'}
+              </span>
             </div>
             <div className="cl-storage-bar">
-              <div className="cl-storage-fill" style={{ width: '12%' }} />
+              <div
+                className="cl-storage-fill"
+                style={{ width: `${diskStats ? Math.min(100, diskStats.percent_used) : 0}%` }}
+              />
             </div>
             <div style={{ color: 'var(--cl-text-muted)' }}>
-              {formatBytes(totalBytes)} used • 100% Free
+              {diskStats
+                ? `${formatBytes(diskStats.used_bytes)} / ${formatBytes(diskStats.total_bytes)} (${formatBytes(diskStats.free_bytes)} free)`
+                : `${formatBytes(totalBytes)} used`}
             </div>
           </div>
         </aside>
@@ -511,28 +1019,43 @@ export default function App() {
         >
           <div className="cl-toolbar">
             <div className="cl-breadcrumb-bar">
-              <button
-                className="cl-crumb-btn"
-                onClick={() => {
-                  setCurrentFolder('');
-                  setCategory('all');
-                  setSelected(null);
-                }}
-              >
-                <Home size={15} /> My Files
-              </button>
-              {currentFolder && (
+              {activeLoom ? (
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 8, fontWeight: 600 }}>
+                  <span style={{ width: 10, height: 10, borderRadius: '50%', background: activeLoom.color }} />
+                  {activeLoom.name}
+                  {activeLoom.description && (
+                    <span style={{ fontWeight: 400, color: 'var(--cl-text-muted)', fontSize: '0.82rem' }}>
+                      — {activeLoom.description}
+                    </span>
+                  )}
+                </span>
+              ) : (
                 <>
-                  <span style={{ color: 'var(--cl-text-muted)' }}>/</span>
-                  <span style={{ fontWeight: 600 }}>{currentFolder}</span>
-                </>
-              )}
-              {category !== 'all' && (
-                <>
-                  <span style={{ color: 'var(--cl-text-muted)' }}>/</span>
-                  <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>
-                    {category}
-                  </span>
+                  <button
+                    className="cl-crumb-btn"
+                    onClick={() => {
+                      setActiveLoom(null);
+                      setCurrentFolder('');
+                      setCategory('all');
+                      setSelected(null);
+                    }}
+                  >
+                    <Home size={15} /> My Files
+                  </button>
+                  {currentFolder && (
+                    <>
+                      <span style={{ color: 'var(--cl-text-muted)' }}>/</span>
+                      <span style={{ fontWeight: 600 }}>{currentFolder}</span>
+                    </>
+                  )}
+                  {category !== 'all' && (
+                    <>
+                      <span style={{ color: 'var(--cl-text-muted)' }}>/</span>
+                      <span style={{ fontWeight: 600, textTransform: 'capitalize' }}>
+                        {category}
+                      </span>
+                    </>
+                  )}
                 </>
               )}
             </div>
@@ -566,7 +1089,7 @@ export default function App() {
                       <a
                         className="cl-tool-btn"
                         style={{ textDecoration: 'none' }}
-                        href={getDownloadUrl(selected.name, currentFolder)}
+                        href={getDownloadUrl(selected.name, effectiveFolder)}
                         download={selected.name}
                         title="Download"
                       >
@@ -623,8 +1146,126 @@ export default function App() {
               ) : (
                 <div className="cl-list">
                   {shareLinks.map((s) => {
-                    const url = getFullShareUrl(s.download_url);
-                    return (
+                    const url = getFullShareUrl(s.token);
+                    // Public Share Download Page (no login required!)
+  if (shareToken) {
+    return (
+      <div className="cl-modal-backdrop" style={{ background: 'var(--cl-bg)' }}>
+        <div className="cl-modal" style={{ maxWidth: 420 }}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="cl-brand-icon">
+              <Cloud size={18} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0 }}>CloudLoom</h3>
+              <div style={{ fontSize: '0.8rem', color: 'var(--cl-text-muted)' }}>
+                Shared File Download
+              </div>
+            </div>
+          </div>
+
+          {publicShareError && (
+            <div className="cl-banner" style={{ marginBottom: 0 }}>{publicShareError}</div>
+          )}
+
+          {!publicShare ? (
+            !publicShareError && <div className="cl-empty" style={{ padding: 24 }}>Loading share link...</div>
+          ) : publicShare.expired || publicShare.limit_reached ? (
+            <div className="cl-settings-card" style={{ textAlign: 'center', padding: 20 }}>
+              <strong>{publicShare.expired ? 'Link Expired' : 'Download Limit Reached'}</strong>
+              <span style={{ fontSize: '0.84rem', color: 'var(--cl-text-muted)' }}>
+                This share link for "{publicShare.filename}" is no longer available.
+              </span>
+            </div>
+          ) : (
+            <form onSubmit={handlePublicDownload} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
+              <div className="cl-settings-card">
+                <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                  <FileText size={22} color="var(--cl-accent)" />
+                  <div style={{ minWidth: 0 }}>
+                    <div style={{ fontWeight: 600, overflow: 'hidden', textOverflow: 'ellipsis' }}>
+                      {publicShare.filename}
+                    </div>
+                    <div style={{ fontSize: '0.78rem', color: 'var(--cl-text-muted)' }}>
+                      {formatBytes(publicShare.size_bytes)}
+                      {publicShare.downloads_left !== null
+                        ? ` • ${publicShare.downloads_left} download${publicShare.downloads_left === 1 ? '' : 's'} left`
+                        : ''}
+                    </div>
+                  </div>
+                </div>
+              </div>
+
+              {publicShare.has_password && (
+                <input
+                  className="cl-input"
+                  type="password"
+                  autoFocus
+                  placeholder="Enter password to download"
+                  value={publicSharePass}
+                  onChange={(e) => setPublicSharePass(e.target.value)}
+                  required
+                />
+              )}
+
+              <button type="submit" className="cl-btn cl-btn-primary" disabled={publicDownloading}>
+                <Download size={16} /> {publicDownloading ? 'Downloading...' : 'Download File'}
+              </button>
+            </form>
+          )}
+        </div>
+      </div>
+    );
+  }
+
+  if (!authReady) {
+    return <div className="cl-empty" style={{ paddingTop: 120 }}>Loading CloudLoom...</div>;
+  }
+
+  if (!user) {
+    return (
+      <div className="cl-modal-backdrop" style={{ background: 'var(--cl-bg)' }}>
+        <form className="cl-modal" style={{ maxWidth: 380 }} onSubmit={handleAuthSubmit}>
+          <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+            <div className="cl-brand-icon">
+              <Cloud size={18} />
+            </div>
+            <div>
+              <h3 style={{ margin: 0 }}>CloudLoom</h3>
+              <div style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
+                {needsSetup ? 'Create your Admin account' : 'Sign in to your cloud'}
+              </div>
+            </div>
+          </div>
+
+          {authError && <div className="cl-banner" style={{ marginBottom: 0 }}>{authError}</div>}
+
+          <input
+            className="cl-input"
+            autoFocus
+            placeholder="Username"
+            value={authUsername}
+            onChange={(e) => setAuthUsername(e.target.value)}
+            required
+          />
+          <input
+            className="cl-input"
+            type="password"
+            placeholder="Password"
+            value={authPassword}
+            onChange={(e) => setAuthPassword(e.target.value)}
+            required
+          />
+
+          <button type="submit" className="cl-btn cl-btn-primary">
+            {needsSetup ? 'Create Admin Account' : 'Sign In'}
+          </button>
+        </form>
+      </div>
+    );
+  }
+
+  return (
                       <div key={s.token} className="cl-list-row" style={{ gridTemplateColumns: '1fr 140px 150px', cursor: 'default' }}>
                         <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                           <Link2 size={17} color="var(--cl-accent)" />
@@ -669,6 +1310,8 @@ export default function App() {
                       if (item.is_folder) {
                         setCurrentFolder(currentFolder ? `${currentFolder}/${item.name}` : item.name);
                         setSelected(null);
+                      } else {
+                        openPreview(item);
                       }
                     }}
                   >
@@ -726,10 +1369,15 @@ export default function App() {
                           key={file.name}
                           className={`cl-file-card ${selected?.name === file.name ? 'selected' : ''}`}
                           onClick={() => setSelected(file)}
+                          onDoubleClick={() => openPreview(file)}
                         >
                           <div className="cl-file-header">
                             {isImageFile(file.name) ? (
                               <ImageIcon size={16} color="#ea4335" style={{ flexShrink: 0 }} />
+                            ) : isVideoFile(file.name) ? (
+                              <Film size={16} color="#a855f7" style={{ flexShrink: 0 }} />
+                            ) : isAudioFile(file.name) ? (
+                              <Music size={16} color="#10b981" style={{ flexShrink: 0 }} />
                             ) : (
                               <FileText size={16} color="var(--cl-accent)" style={{ flexShrink: 0 }} />
                             )}
@@ -739,7 +1387,16 @@ export default function App() {
                           </div>
                           <div className="cl-file-preview">
                             {isImageFile(file.name) && category !== 'trash' ? (
-                              <img src={getDownloadUrl(file.name, currentFolder)} alt={file.name} loading="lazy" />
+                              <img src={getDownloadUrl(file.name, effectiveFolder)} alt={file.name} loading="lazy" />
+                            ) : isVideoFile(file.name) && category !== 'trash' ? (
+                              <video
+                                src={getDownloadUrl(file.name, effectiveFolder)}
+                                muted
+                                preload="metadata"
+                                style={{ width: '100%', height: '100%', objectFit: 'cover' }}
+                              />
+                            ) : isAudioFile(file.name) ? (
+                              <Music size={38} color="#10b981" />
                             ) : (
                               <FileText size={38} />
                             )}
@@ -779,7 +1436,7 @@ export default function App() {
               {selected.is_folder ? (
                 <Folder size={52} color="var(--cl-accent)" />
               ) : isImageFile(selected.name) && category !== 'trash' ? (
-                <img src={getDownloadUrl(selected.name, currentFolder)} alt={selected.name} />
+                <img src={getDownloadUrl(selected.name, effectiveFolder)} alt={selected.name} />
               ) : (
                 <FileText size={52} color="var(--cl-text-muted)" />
               )}
@@ -815,7 +1472,7 @@ export default function App() {
                 <a
                   className="cl-btn cl-btn-primary"
                   style={{ textDecoration: 'none' }}
-                  href={getDownloadUrl(selected.name, currentFolder)}
+                  href={getDownloadUrl(selected.name, effectiveFolder)}
                   download={selected.name}
                 >
                   <Download size={16} /> Download
@@ -831,6 +1488,103 @@ export default function App() {
           </aside>
         )}
       </div>
+
+      {/* Rich Preview Lightbox Modal (Double-click any file!) */}
+      {previewFile && (
+        <div className="cl-modal-backdrop" onClick={() => setPreviewFile(null)}>
+          <div className="cl-preview-modal" onClick={(e) => e.stopPropagation()}>
+            <div className="cl-preview-header">
+              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
+                <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                  {previewFile.name}
+                </strong>
+                <span style={{ fontSize: '0.8rem', color: 'var(--cl-text-muted)' }}>
+                  {formatBytes(previewFile.size_bytes)}
+                </span>
+              </div>
+              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                <a
+                  className="cl-btn cl-btn-primary"
+                  style={{ textDecoration: 'none', padding: '7px 12px' }}
+                  href={getDownloadUrl(previewFile.name, effectiveFolder)}
+                  download={previewFile.name}
+                >
+                  <Download size={15} /> Download
+                </a>
+                <button className="cl-icon-btn" onClick={() => setPreviewFile(null)}>
+                  <X size={18} />
+                </button>
+              </div>
+            </div>
+
+            <div className="cl-preview-stage">
+              {isImageFile(previewFile.name) ? (
+                <img src={getDownloadUrl(previewFile.name, effectiveFolder)} alt={previewFile.name} />
+              ) : isVideoFile(previewFile.name) ? (
+                <video src={getDownloadUrl(previewFile.name, effectiveFolder)} controls autoPlay />
+              ) : isAudioFile(previewFile.name) ? (
+                <audio src={getDownloadUrl(previewFile.name, effectiveFolder)} controls autoPlay style={{ width: '100%', maxWidth: 460 }} />
+              ) : isPdfFile(previewFile.name) ? (
+                <iframe src={getDownloadUrl(previewFile.name, effectiveFolder)} title={previewFile.name} />
+              ) : isTextFile(previewFile.name) ? (
+                previewError ? (
+                  <div className="cl-banner">{previewError}</div>
+                ) : (
+                  <pre className="cl-preview-text">{previewText || '(Empty file)'}</pre>
+                )
+              ) : (
+                <div style={{ textAlign: 'center', color: 'var(--cl-text-muted)' }}>
+                  <FileText size={48} style={{ marginBottom: 10 }} />
+                  <div>No preview available for this file type.</div>
+                </div>
+              )}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Create Loom Workspace Modal */}
+      {showLoomModal && (
+        <div className="cl-modal-backdrop" onClick={() => setShowLoomModal(false)}>
+          <form
+            className="cl-modal"
+            onClick={(e) => e.stopPropagation()}
+            onSubmit={handleCreateLoom}
+          >
+            <h3>Create a New Loom</h3>
+            <input
+              className="cl-input"
+              autoFocus
+              placeholder="Workspace name (e.g. Homelab, School)"
+              value={newLoomName}
+              onChange={(e) => setNewLoomName(e.target.value)}
+              required
+            />
+            <input
+              className="cl-input"
+              placeholder="Short description (optional)"
+              value={newLoomDesc}
+              onChange={(e) => setNewLoomDesc(e.target.value)}
+            />
+            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+              <span style={{ fontSize: '0.84rem', color: 'var(--cl-text-muted)' }}>Color:</span>
+              <input
+                type="color"
+                value={newLoomColor}
+                onChange={(e) => setNewLoomColor(e.target.value)}
+              />
+            </div>
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="cl-btn" onClick={() => setShowLoomModal(false)}>
+                Cancel
+              </button>
+              <button type="submit" className="cl-btn cl-btn-primary">
+                Create Loom
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {/* New Folder Modal */}
       {showFolderModal && (
@@ -880,13 +1634,13 @@ export default function App() {
                 <input
                   className="cl-input"
                   readOnly
-                  value={getFullShareUrl(createdShare.download_url)}
+                  value={getFullShareUrl(createdShare.token)}
                   onFocus={(e) => e.target.select()}
                 />
                 <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
                   <button
                     className="cl-btn cl-btn-primary"
-                    onClick={() => copyText(getFullShareUrl(createdShare.download_url), 'modal')}
+                    onClick={() => copyText(getFullShareUrl(createdShare.token), 'modal')}
                   >
                     <Copy size={15} /> {copiedToken === 'modal' ? 'Copied!' : 'Copy Link'}
                   </button>
@@ -950,84 +1704,205 @@ export default function App() {
         </div>
       )}
 
-      {/* Settings Modal (Theme Studio + Custom CSS now live here!) */}
+      {/* Polished 2-Column Settings Modal */}
       {showSettings && (
         <div className="cl-modal-backdrop" onClick={() => setShowSettings(false)}>
-          <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="cl-inspector-header">
-              <h3>Settings</h3>
-              <button className="cl-icon-btn" onClick={() => setShowSettings(false)}>
-                <X size={16} />
-              </button>
-            </div>
-
-            <div className="cl-preset-row">
+          <div className="cl-settings-modal" onClick={(e) => e.stopPropagation()}>
+            <aside className="cl-settings-nav">
+              <div style={{ fontWeight: 700, fontSize: '1rem', padding: '4px 10px 12px' }}>
+                Settings
+              </div>
               <button
-                className={`cl-btn ${settingsTab === 'appearance' ? 'cl-btn-primary' : ''}`}
+                className={`cl-nav-item ${settingsTab === 'appearance' ? 'active' : ''}`}
                 onClick={() => setSettingsTab('appearance')}
               >
-                Appearance & Custom CSS
+                <Palette size={16} /> Appearance
               </button>
               <button
-                className={`cl-btn ${settingsTab === 'general' ? 'cl-btn-primary' : ''}`}
-                onClick={() => setSettingsTab('general')}
+                className={`cl-nav-item ${settingsTab === 'css' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('css')}
               >
-                General
+                <Code2 size={16} /> Custom CSS
               </button>
-            </div>
+              {user.is_admin && (
+                <button
+                  className={`cl-nav-item ${settingsTab === 'users' ? 'active' : ''}`}
+                  onClick={() => setSettingsTab('users')}
+                >
+                  <Users size={16} /> Users
+                </button>
+              )}
+              <button
+                className={`cl-nav-item ${settingsTab === 'about' ? 'active' : ''}`}
+                onClick={() => setSettingsTab('about')}
+              >
+                <Info size={16} /> About
+              </button>
+            </aside>
 
-            {settingsTab === 'appearance' ? (
-              <>
-                <div>
-                  <div className="cl-section-title" style={{ marginTop: 0 }}>Theme</div>
-                  <div className="cl-preset-row">
-                    {['light', 'dark', 'agartha'].map((preset) => (
-                      <button
-                        key={preset}
-                        className={`cl-btn ${theme === preset ? 'cl-btn-primary' : ''}`}
-                        onClick={() => {
-                          setTheme(preset);
-                          setAccent('');
-                        }}
-                      >
-                        {preset.charAt(0).toUpperCase() + preset.slice(1)}
+            <section className="cl-settings-body">
+              <div className="cl-inspector-header">
+                <h3 style={{ margin: 0, textTransform: 'capitalize' }}>
+                  {settingsTab === 'css' ? 'Custom CSS' : settingsTab}
+                </h3>
+                <button className="cl-icon-btn" onClick={() => setShowSettings(false)}>
+                  <X size={16} />
+                </button>
+              </div>
+
+              {settingsTab === 'appearance' && (
+                <>
+                  <div className="cl-settings-card">
+                    <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Theme Preset</div>
+                    <div className="cl-preset-row">
+                      {['light', 'dark', 'agartha'].map((preset) => (
+                        <button
+                          key={preset}
+                          className={`cl-btn ${theme === preset ? 'cl-btn-primary' : ''}`}
+                          onClick={() => {
+                            setTheme(preset);
+                            setAccent('');
+                          }}
+                        >
+                          {preset.charAt(0).toUpperCase() + preset.slice(1)}
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+
+                  <div className="cl-settings-card">
+                    <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Accent Color</div>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                      <input
+                        type="color"
+                        value={accent || '#1a73e8'}
+                        onChange={(e) => setAccent(e.target.value)}
+                      />
+                      <span style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
+                        {accent || 'Using theme default'}
+                      </span>
+                      {accent && (
+                        <button className="cl-btn" onClick={() => setAccent('')}>
+                          Reset
+                        </button>
+                      )}
+                    </div>
+                  </div>
+
+                  {user.is_admin && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto' }}>
+                      <span style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
+                        {themeSavedMsg || 'Applies across all devices'}
+                      </span>
+                      <button className="cl-btn cl-btn-primary" onClick={handleSaveThemeToServer}>
+                        Save to Server
                       </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {settingsTab === 'css' && (
+                <>
+                  <div className="cl-settings-card" style={{ flex: 1 }}>
+                    <div style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
+                      Override any <code>--cl-*</code> token or <code>.cl-*</code> class live.
+                    </div>
+                    <textarea
+                      className="cl-textarea"
+                      style={{ flex: 1, minHeight: 200 }}
+                      placeholder={`.cl-canvas {\n  border-radius: 24px;\n}`}
+                      value={customCss}
+                      onChange={(e) => setCustomCss(e.target.value)}
+                    />
+                  </div>
+
+                  {user.is_admin && (
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <span style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
+                        {themeSavedMsg || 'Saved to database for everyone'}
+                      </span>
+                      <button className="cl-btn cl-btn-primary" onClick={handleSaveThemeToServer}>
+                        Save to Server
+                      </button>
+                    </div>
+                  )}
+                </>
+              )}
+
+              {settingsTab === 'users' && user.is_admin && (
+                <>
+                  {usersError && <div className="cl-banner" style={{ marginBottom: 0 }}>{usersError}</div>}
+
+                  <form className="cl-settings-card" onSubmit={handleCreateUser}>
+                    <div style={{ fontWeight: 600, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                      <UserPlus size={15} /> Add User
+                    </div>
+                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                      <input
+                        className="cl-input"
+                        placeholder="Username"
+                        value={newUserName}
+                        onChange={(e) => setNewUserName(e.target.value)}
+                        required
+                      />
+                      <input
+                        className="cl-input"
+                        type="password"
+                        placeholder="Password"
+                        value={newUserPass}
+                        onChange={(e) => setNewUserPass(e.target.value)}
+                        required
+                      />
+                    </div>
+                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                      <label style={{ fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={newUserAdmin}
+                          onChange={(e) => setNewUserAdmin(e.target.checked)}
+                        />
+                        Admin privileges
+                      </label>
+                      <button type="submit" className="cl-btn cl-btn-primary">
+                        Create User
+                      </button>
+                    </div>
+                  </form>
+
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
+                    {usersList.map((u) => (
+                      <div key={u.id} className="cl-user-row">
+                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                          <strong>{u.username}</strong>
+                          {u.is_admin && <span className="cl-badge">Admin</span>}
+                        </div>
+                        {u.id !== user.id && (
+                          <button
+                            className="cl-btn cl-btn-danger"
+                            style={{ padding: '5px 8px' }}
+                            onClick={() => handleDeleteUser(u.id)}
+                          >
+                            <Trash2 size={14} />
+                          </button>
+                        )}
+                      </div>
                     ))}
                   </div>
-                </div>
+                </>
+              )}
 
-                <div>
-                  <div className="cl-section-title">Accent Color</div>
-                  <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-                    <input
-                      type="color"
-                      value={accent || '#1a73e8'}
-                      onChange={(e) => setAccent(e.target.value)}
-                    />
-                    {accent && (
-                      <button className="cl-btn" onClick={() => setAccent('')}>
-                        Reset
-                      </button>
-                    )}
+              {settingsTab === 'about' && (
+                <div className="cl-settings-card">
+                  <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.2.0</div>
+                  <div style={{ fontSize: '0.86rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
+                    Signed in as <strong style={{ color: 'var(--cl-text)' }}>{user.username}</strong>
+                    {user.is_admin ? ' (Admin)' : ''}.<br />
+                    Open-source self-hosted cloud storage — zero paywalls, zero bloat.
                   </div>
                 </div>
-
-                <div>
-                  <div className="cl-section-title">Custom CSS (Live Preview)</div>
-                  <textarea
-                    className="cl-textarea"
-                    placeholder={`.cl-canvas {\n  border-radius: 24px;\n}`}
-                    value={customCss}
-                    onChange={(e) => setCustomCss(e.target.value)}
-                  />
-                </div>
-              </>
-            ) : (
-              <div style={{ fontSize: '0.9rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
-                <p><strong style={{ color: 'var(--cl-text)' }}>CloudLoom v0.1.0</strong></p>
-                <p>Account management, Admin panel, and Plugin Store settings will live here.</p>
-              </div>
-            )}
+              )}
+            </section>
           </div>
         </div>
       )}

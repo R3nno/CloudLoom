@@ -106,6 +106,42 @@ def revoke_share(token: str):
     return {"revoked": token, "status": "ok"}
 
 
+@router.get("/{token}")
+def get_share_info(token: str):
+    """Returns public metadata for the CloudLoom Share Download Page."""
+    with SessionLocal() as db:
+        link = db.query(ShareLink).filter(ShareLink.token == token).first()
+        if not link:
+            raise HTTPException(status_code=404, detail="Share link not found")
+
+        expired = False
+        if link.expires_at:
+            expires = link.expires_at
+            if expires.tzinfo is None:
+                expires = expires.replace(tzinfo=timezone.utc)
+            expired = datetime.now(timezone.utc) > expires
+
+        limit_reached = (
+            link.max_downloads is not None and link.download_count >= link.max_downloads
+        )
+        file_path = STORAGE_DIR / link.file_path
+        size_bytes = file_path.stat().st_size if file_path.exists() and file_path.is_file() else 0
+
+        return {
+            "token": link.token,
+            "filename": file_path.name,
+            "size_bytes": size_bytes,
+            "has_password": bool(link.password_hash),
+            "downloads_left": (
+                max(0, link.max_downloads - link.download_count)
+                if link.max_downloads is not None
+                else None
+            ),
+            "expired": expired,
+            "limit_reached": limit_reached,
+        }
+
+
 @router.get("/{token}/download")
 def download_shared_file(token: str, password: str | None = None):
     with SessionLocal() as db:
