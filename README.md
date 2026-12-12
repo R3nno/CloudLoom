@@ -1,60 +1,57 @@
-# ☁️ CloudLoom
+# CloudLoom
 
-> **Fast, clean, open-source self-hosted cloud storage — zero paywalls, zero bloat, zero donation pop-ups.**
+A completely free, simple, self-hosted cloud storage solution for homelabbers.
 
-CloudLoom is a lightweight, customizable self-hosted cloud storage solution built for homelabbers and everyday users who want a smooth Google Drive / Cloudreve-like experience without enterprise upsells or vendor lock-in.
+I started this project after realizing I need to lock in this year for my upcoming programming exam. Building my own cloud felt like one of the best ways to actually learn the fundamentals of Python, GitHub, and CLI commands. There are already plenty of self-hosted cloud apps out there like [OpenCloud](https://github.com/opencloud-eu), [Cloudreve](https://github.com/cloudreve), and [Nextcloud](https://github.com/nextcloud), but none of them really fit what I wanted.
 
----
+I wanted a clean, minimalistic UI that feels close to what I'm used to (Google Drive) — without paywalls, donation pop-ups, or a bunch of extra features I don't need. So I started CloudLoom.
 
-## ✨ Features (v0.1.0)
+## What works right now (v0.1.0)
 
-- **1:1 Disk Storage (Zero Lock-in):** Your files live as normal files and folders on your disk/NAS — never hidden inside proprietary blobs.
-- **Smooth Modern UI:** Clean sidebar folder tree, category filters (`Photos`, `Videos`, `Music`, `Documents`), Grid & List views, drag-and-drop uploads, and live image previews.
-- **Appearance & Live Custom CSS:** Built on stable `--cl-*` CSS design tokens with Light, Dark, and custom themes + a live Custom CSS editor inside **Settings**.
-- **Smart Trash:** Deleted files move safely to `.trash/` and remember their original folder via the database so **Restore** puts them right back where they came from.
-- **Public Share Links:** Share any file with optional password protection, download limits (`1x` burn-after-download, `5x`, `10x`, unlimited), expiry timers, and XSS-safe attachment downloads.
-- **Flexible Database:** Uses **SQLite (WAL mode)** by default for effortless single-node homelabs, and switches to **PostgreSQL** via a single `DATABASE_URL` environment variable.
+- Files and folders are stored 1:1 on disk. There's no encryption layer or proprietary format — it just reads straight off your NAS/drive without locking your files in.
+- Browse folders, drag-and-drop uploads, downloads, and image previews (`.jpg`, `.png`, `.webp`, etc.)
+- Expandable sidebar folder tree, category filters (Photos, Videos, Music, Documents), and Grid/List views
+- Trash with restore back to the folder the file originally came from
+- Public share links with optional password, download limits (including 1x burn-after-download), and expiry timers
+- Settings menu with theme presets and live Custom CSS so you can design your own UI
+- SQLite by default (WAL mode), or PostgreSQL using `DATABASE_URL`
 
----
+## The stack
 
-## 🛠️ Tech Stack
+- **Backend:** Python (FastAPI, Uvicorn, SQLAlchemy)
+- **Frontend:** React + Vite
 
-- **Backend:** Python, FastAPI, Uvicorn, SQLAlchemy
-- **Frontend:** React, Vite, Lucide Icons
-- **Database:** SQLite (default) / PostgreSQL (optional)
+## Running locally
 
----
+### Backend
 
-## 🚀 Quick Start (Development)
-
-### 1. Backend (Python / FastAPI)
 ```bash
 python -m venv backend/.venv
-# Windows PowerShell:
+
+# PowerShell
 .\backend\.venv\Scripts\python.exe -m pip install -r backend\requirements.txt
 .\backend\.venv\Scripts\python.exe -m uvicorn app.main:app --app-dir backend --reload
 ```
-API docs will be live at `http://127.0.0.1:8000/docs`.
 
-### 2. Frontend (React / Vite)
+API docs: `http://localhost:8000/docs`
+
+### Frontend
+
 ```bash
 npm --prefix frontend install
 npm --prefix frontend run dev
 ```
-Open `http://localhost:5173` in your browser!
 
----
+App: `http://localhost:5173`
 
-## 🗺️ Roadmap
+## Planned
 
-- [x] **v0.1.0** — Core file manager, subfolder browsing, streaming uploads/downloads, Smart Trash, Public Share Links, Settings & Live Custom CSS
-- [ ] **v0.2.0** — User accounts, Admin panel & database-backed Theme Studio
-- [ ] **v0.3.0** — Docker Compose (`docker compose up -d`) & PostgreSQL setup
-- [ ] **v0.4.0** — WebDAV support (native mount on Windows, macOS, iOS, Android)
-- [ ] **v0.5.0** — Plugin architecture & community plugins (e.g. Ollama / Open-WebUI AI photo search)
+- User accounts, admin panel, and saving themes/CSS to the database
+- Docker Compose setup
+- WebDAV support for Windows, macOS, iOS, and Android
+- Previews for documents, pictures (partly supported already), videos, and other files
+- Plugin store (allows people to create and test their own plugins)
 
----
+## Project
 
-## 🤝 Credits
-
-Built by **Reno** with AI pair-programming assistance from **Antigravity (Google DeepMind)**.
+This project is built by me with the guidance of AI (Google's Antigravity with Gemini 4 Neon).
