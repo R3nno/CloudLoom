@@ -1,0 +1,56 @@
+/*
+ * CloudLoom Stable Design Tokens
+ * Override any --cl-* variable in Theme Studio -> Custom CSS!
+ */
+:root,
+[data-theme='light'] {
+  --cl-bg: #f3f5f9;
+  --cl-surface: #ffffff;
+  --cl-surface-2: #f1f3f6;
+  --cl-surface-hover: #e8ecf2;
+  --cl-border: #e5e8ef;
+  --cl-text: #181c25;
+  --cl-text-muted: #687385;
+  --cl-accent: #1a73e8;
+  --cl-accent-hover: #1557b0;
+  --cl-accent-soft: #e8f0fe;
+  --cl-danger: #d93025;
+  --cl-radius: 12px;
+  --cl-radius-lg: 18px;
+  --cl-shadow: 0 1px 3px rgba(15, 23, 42, 0.06);
+  --cl-font: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
+}
+
+[data-theme='dark'] {
+  --cl-bg: #111318;
+  --cl-surface: #1a1d24;
+  --cl-surface-2: #232730;
+  --cl-surface-hover: #2c313c;
+  --cl-border: #2a2f3a;
+  --cl-text: #eceff4;
+  --cl-text-muted: #939cad;
+  --cl-accent: #4c8dff;
+  --cl-accent-hover: #70a4ff;
+  --cl-accent-soft: rgba(76, 141, 255, 0.16);
+  --cl-danger: #f87171;
+  --cl-radius: 12px;
+  --cl-radius-lg: 18px;
+  --cl-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
+}
+
+[data-theme='agartha'] {
+  --cl-bg: #070514;
+  --cl-surface: #120d26;
+  --cl-surface-2: #1c143a;
+  --cl-surface-hover: #261b4f;
+  --cl-border: #2e205e;
+  --cl-text: #f5f3ff;
+  --cl-text-muted: #a78bfa;
+  --cl-accent: #a855f7;
+  --cl-accent-hover: #c084fc;
+  --cl-accent-soft: rgba(168, 85, 247, 0.22);
+  --cl-danger: #fb7185;
+  --cl-radius: 14px;
+  --cl-radius-lg: 20px;
+  --cl-shadow: 0 6px 24px rgba(168, 85, 247, 0.18);
+}
