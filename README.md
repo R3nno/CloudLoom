@@ -1,24 +1,23 @@
 # CloudLoom
 
-A completely free, simple, self-hosted cloud storage solution for homelabbers.
+A completely free, simple and self-hosted cloud storage solution for homelabbers.
 
-I started this project after realizing I need to lock in this year for my upcoming programming exam. Building my own cloud felt like one of the best ways to actually learn the fundamentals of Python, GitHub, and CLI commands. There are already plenty of self-hosted cloud apps out there like [OpenCloud](https://github.com/opencloud-eu), [Cloudreve](https://github.com/cloudreve), and [Nextcloud](https://github.com/nextcloud), but none of them really fit what I wanted.
+I started this project after realizing I need to Lock-in this year with my upcoming programming exam. This looked like one of the best projects to start that would help me learn the fundamentals of python and how to use github and its cli-commands. There are a lot of CloudStorage solutions out there like [OpenCloud](https://github.com/opencloud-eu), [Cloudreve](https://github.com/cloudreve) and [NextCloud](https://github.com/nextcloud). But none of these actually fit what I wanted.
 
-I wanted a clean, minimalistic UI that feels close to what I'm used to (Google Drive) — without paywalls, donation pop-ups, or a bunch of extra features I don't need. So I started CloudLoom.
+I wanted a clean and minimalistic UI, something that resembled what I was used to (Google Drive). So I started up CloudLoom. An open-source cloud storage solution for people that are looking for the same thing without paywalls, donation pop-ups or features that you don't really need.
 
-## What works right now (v0.1.0)
-
-- Files and folders are stored 1:1 on disk. There's no encryption layer or proprietary format — it just reads straight off your NAS/drive without locking your files in.
-- Browse folders, drag-and-drop uploads, downloads, and image previews (`.jpg`, `.png`, `.webp`, etc.)
-- Expandable sidebar folder tree, category filters (Photos, Videos, Music, Documents), and Grid/List views
-- Trash with restore back to the folder the file originally came from
-- Public share links with optional password, download limits (including 1x burn-after-download), and expiry timers
-- Settings menu with theme presets and live Custom CSS so you can design your own UI
+## What works right now
+- Files and folders are stored 1:1 on the disk. There is no encryption or anything, the tool reads the data off of your NAS/Disk without doing anything to it.
+- Browse folders, drag-and-drop uploads, downloads, and file previews (mostly .jpg or .png)
+- Sidebar tree like Google Drive, category filters and Grid/List views
+- Trashing files and restoring them back to the folder where they originally came from
+- Publicly share links with an optional password, download limits (including burn-after-download), and links that expire after a set amount of time
+- Settings menu with theme presets and an option to use your own CSS to design your own UI
 - SQLite by default (WAL mode), or PostgreSQL using `DATABASE_URL`
 
 ## The stack
 
-- **Backend:** Python (FastAPI, Uvicorn, SQLAlchemy)
+- **Backend:** Python (Libraries: FastAPI, Uvicorn, SQLAlchemy)
 - **Frontend:** React + Vite
 
 ## Running locally
@@ -48,10 +47,10 @@ App: `http://localhost:5173`
 
 - User accounts, admin panel, and saving themes/CSS to the database
 - Docker Compose setup
-- WebDAV support for Windows, macOS, iOS, and Android
-- Previews for documents, pictures (partly supported already), videos, and other files
-- Plugin store (allows people to create and test their own plugins)
+- WebDAV support for Windows, MacOS, iOS and Android
+- Previews for documents, pictures (partly supported already), videos and other files
+- Plugin store (Allow for people to create and test their own plug-ins)
 
 ## Project
 
-This project is built by me with the guidance of AI (Google's Antigravity with Gemini 4 Neon).
+This project is built by me with the guidance of AI. I use Google's Antigravity for this with the "Gemini 4 Neon Low" LLM
