@@ -1,0 +1,29 @@
+services:
+  cloudloom:
+    build: .
+    container_name: cloudloom
+    restart: unless-stopped
+    ports:
+      - "8000:8000"
+    volumes:
+      # Your actual files (mount any NAS / HDD folder here, e.g. /mnt/nas/files:/cloud)
+      - ./cloud:/cloud
+      # App database (put on fast SSD if possible)
+      - ./config:/config
+    environment:
+      - CLOUDLOOM_STORAGE_DIR=/cloud
+      - DATABASE_URL=sqlite:////config/cloudloom.db
+      # To use PostgreSQL instead of SQLite, uncomment the service below
+      # and change DATABASE_URL to:
+      # - DATABASE_URL=postgresql://cloudloom:changeme@postgres:5432/cloudloom
+
+  # postgres:
+  #   image: postgres:16-alpine
+  #   container_name: cloudloom-db
+  #   restart: unless-stopped
+  #   environment:
+  #     POSTGRES_USER: cloudloom
+  #     POSTGRES_PASSWORD: changeme
+  #     POSTGRES_DB: cloudloom
+  #   volumes:
+  #     - ./pgdata:/var/lib/postgresql/data

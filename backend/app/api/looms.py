@@ -76,3 +76,21 @@ def upload_to_loom(loom_name: str, file: UploadFile):
     with open(target / file.filename, "wb") as dest:
         shutil.copyfileobj(file.file, dest)
     return {"uploaded": file.filename, "loom": loom_name, "status": "ok"}
+
+@router.delete("/{loom_id}")
+def delete_loom(loom_id: int):
+    with SessionLocal() as db:
+        loom = db.query(Loom).filter(Loom.id == loom_id).first()
+
+        if not loom:
+            raise HTTPException(status_code=404, detail="Loom not found")
+
+        folder = LOOMS_DIR / loom.name
+
+        if folder.exists():
+            shutil.rmtree(folder)
+        
+        db.delete(loom)
+        db.commit()
+
+    return {"deleted": "loom_id", "status": "ok"}

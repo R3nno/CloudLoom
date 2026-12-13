@@ -1,6 +1,6 @@
 /*
  * CloudLoom Stable Design Tokens
- * Override any --cl-* variable in Theme Studio -> Custom CSS!
+ * Override any --cl-* variable in Settings -> Custom CSS!
  */
 :root,
 [data-theme='light'] {
@@ -22,6 +22,24 @@
   --cl-font: 'Plus Jakarta Sans', system-ui, -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif;
 }
 
+[data-theme='cloud-pink'] {
+  --cl-bg: #f8d8e8;
+  --cl-surface: #fff0f7;
+  --cl-surface-2: #f9cde3;
+  --cl-surface-hover: #f4b8d6;
+  --cl-border: #efb6d3;
+  --cl-text: #3a0f25;
+  --cl-text-muted: #8c4569;
+  --cl-accent: #db2777;
+  --cl-accent-hover: #be185d;
+  --cl-accent-text: #ffffff;
+  --cl-accent-soft: rgba(219, 39, 119, 0.18);
+  --cl-danger: #e11d48;
+  --cl-radius: 14px;
+  --cl-radius-lg: 20px;
+  --cl-shadow: 0 3px 14px rgba(219, 39, 119, 0.12);
+}
+
 [data-theme='dark'] {
   --cl-bg: #111318;
   --cl-surface: #1a1d24;
@@ -40,20 +58,38 @@
   --cl-shadow: 0 2px 8px rgba(0, 0, 0, 0.35);
 }
 
-[data-theme='agartha'] {
-  --cl-bg: #070514;
-  --cl-surface: #120d26;
-  --cl-surface-2: #1c143a;
-  --cl-surface-hover: #261b4f;
-  --cl-border: #2e205e;
-  --cl-text: #f5f3ff;
-  --cl-text-muted: #a78bfa;
-  --cl-accent: #a855f7;
-  --cl-accent-hover: #c084fc;
+[data-theme='storm-grey'] {
+  --cl-bg: #1e2229;
+  --cl-surface: #272c35;
+  --cl-surface-2: #313742;
+  --cl-surface-hover: #3b4250;
+  --cl-border: #3d4554;
+  --cl-text: #e5e9f0;
+  --cl-text-muted: #9aa5b8;
+  --cl-accent: #7aa2f7;
+  --cl-accent-hover: #96b6fa;
+  --cl-accent-text: #0f172a;
+  --cl-accent-soft: rgba(122, 162, 247, 0.18);
+  --cl-danger: #f87171;
+  --cl-radius: 12px;
+  --cl-radius-lg: 18px;
+  --cl-shadow: 0 3px 12px rgba(0, 0, 0, 0.3);
+}
+
+[data-theme='oled-dark'] {
+  --cl-bg: #000000;
+  --cl-surface: #0a0a0c;
+  --cl-surface-2: #141418;
+  --cl-surface-hover: #1e1e24;
+  --cl-border: #202028;
+  --cl-text: #f8fafc;
+  --cl-text-muted: #8a8f9e;
+  --cl-accent: #3b82f6;
+  --cl-accent-hover: #60a5fa;
   --cl-accent-text: #ffffff;
-  --cl-accent-soft: rgba(168, 85, 247, 0.22);
-  --cl-danger: #fb7185;
-  --cl-radius: 14px;
-  --cl-radius-lg: 20px;
-  --cl-shadow: 0 6px 24px rgba(168, 85, 247, 0.18);
+  --cl-accent-soft: rgba(59, 130, 246, 0.2);
+  --cl-danger: #ef4444;
+  --cl-radius: 12px;
+  --cl-radius-lg: 18px;
+  --cl-shadow: none;
 }

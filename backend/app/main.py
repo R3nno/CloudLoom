@@ -6,6 +6,7 @@ import shutil
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, HTTPException, UploadFile
+from pydantic import BaseModel
 from app.core.config import APP_NAME, APP_VERSION, STORAGE_DIR
 from app.core.database import SessionLocal, init_db
 from app.core.models import TrashItem
@@ -13,6 +14,8 @@ from app.api.shares import router as shares_router
 from app.api.auth import router as auth_router
 from app.api.settings import router as settings_router
 from app.api.looms import router as looms_router
+from fastapi.staticfiles import StaticFiles
+from app.core.config import APP_NAME, APP_VERSION, PROJECT_ROOT, STORAGE_DIR
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
 app.include_router(shares_router)
 app.include_router(auth_router)
@@ -97,7 +100,8 @@ def upload_file(file: UploadFile, folder: str = ""):
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
     
-    save_path = STORAGE_DIR / folder /file.filename
+    save_path = STORAGE_DIR / folder / file.filename
+    save_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(save_path, "wb") as destination:
         shutil.copyfileobj(file.file, destination)
@@ -131,6 +135,13 @@ def delete_file(name: str, folder: str = ""):
 
     if not target.exists():
         raise HTTPException(status_code=404, detail="Item not found")
+
+    trash_dest = TRASH_DIR / name
+    if trash_dest.exists():
+        if trash_dest.is_dir():
+            shutil.rmtree(trash_dest)
+        else:
+            trash_dest.unlink()
 
     shutil.move(str(target), str(TRASH_DIR / name))
     with SessionLocal() as db:
@@ -224,3 +235,43 @@ def read_file_content(filename: str, folder: str = ""):
         raise HTTPException(status_code=404, detail="File not found")
 
     return {"filename": filename, "content": file_path.read_text(encoding="utf-8", errors="replace")}
+
+class SaveContentRequest(BaseModel):
+    filename: str
+    content: str
+    folder: str = ""
+
+@app.put("/api/storage/content")
+def save_file_content(body: SaveContentRequest):
+    if "/" in body.filename or "\\" in body.filename or ".." in body.filename or ".." in body.folder:
+        raise HTTPException(status_code=400, detail="Invalid path")
+    
+    file_path = STORAGE_DIR / body.folder / body.filename
+    file_path.write_text(body.content, encoding="utf-8")
+
+    return {"saved": body.filename, "status": "ok"}
+
+class MoveItemRequest(BaseModel):
+    name: str
+    from_folder: str = ""
+    to_folder: str = ""
+
+@app.post("/api/storage/move")
+def move_item(body: MoveItemRequest):
+    if "/" in body.name or "\\" in body.name or ".." in body.name or ".." in body.from_folder or ".." in body.to_folder:
+        raise HTTPException(status_code=400, detail="Invalid path")
+
+    src = STORAGE_DIR / body.from_folder / body.name
+    dst = STORAGE_DIR / body.to_folder / body.name
+
+    if not src.exists():
+        raise HTTPException(status_code=404, detail="Item not found")
+
+    dst.parent.mkdir(parents=True, exist_ok=True)
+    shutil.move (str(src), str(dst))
+    return {"moved": body.name, "to": body.to_folder, "status": "ok"}
+
+FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
+
+if FRONTEND_DIST.exists():
+    app.mount("/", StaticFiles(directory=FRONTEND_DIST, html=True), name="frontend")

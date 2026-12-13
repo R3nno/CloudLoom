@@ -134,7 +134,7 @@ def create_user(body: CreateUserRequest, authorization: str | None = Header(defa
         raise HTTPException(status_code=400, detail="Username requires at least 2 characters and the password at least 4 characters")
 
     with SessionLocal() as db:
-        if db.query(User).filter(User.username -- username).first():
+        if db.query(User).filter(User.username == username).first():
             raise HTTPException(status_code=400, detail="Username already exists")
 
         new_user = User(

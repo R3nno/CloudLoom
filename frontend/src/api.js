@@ -1,4 +1,4 @@
-const API_BASE = 'http://127.0.0.1:8000';
+const API_BASE = import.meta.env.DEV ? 'http://127.0.0.1:8000' : '';
 
 export async function fetchStorage(folder = '') {
   const url = folder
@@ -31,7 +31,7 @@ export async function createFolder(name, folder = '') {
 
 export async function uploadFile(file, folder = '') {
   const formData = new FormData();
-  formData.append('file', file);
+  formData.append('file', file, file.name);
   const url = folder
     ? `${API_BASE}/api/storage/upload?folder=${encodeURIComponent(folder)}`
     : `${API_BASE}/api/storage/upload`;
@@ -278,6 +278,18 @@ export async function createLoom(name, description = '', color = '#6366f1') {
   return res.json();
 }
 
+export async function deleteLoom(loomId) {
+  const res = await fetch(`${API_BASE}/api/looms/${loomId}`, {
+    method: 'DELETE',
+    headers: authHeaders(),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to delete Loom');
+  }
+  return res.json();
+}
+
 export async function fetchLoomFiles(loomName) {
   const res = await fetch(`${API_BASE}/api/looms/${encodeURIComponent(loomName)}/files`, {
     headers: authHeaders(),
@@ -337,6 +349,32 @@ export async function fetchFileContent(filename, folder = '') {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to read file');
+  }
+  return res.json();
+}
+
+export async function saveFileContent(filename, content, folder = '') {
+  const res = await fetch(`${API_BASE}/api/storage/content`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ filename, content, folder }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to save file');
+  }
+  return res.json();
+}
+
+export async function moveItem(name, fromFolder = '', toFolder = '') {
+  const res = await fetch(`${API_BASE}/api/storage/move`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name, from_folder: fromFolder, to_folder: toFolder }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to move item');
   }
   return res.json();
 }
