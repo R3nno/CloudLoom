@@ -32,7 +32,7 @@ I started this project after realizing I need to lock in this year for my upcomi
 
 I wanted a clean, minimalistic UI that feels close to what I'm used to (Google Drive) — without paywalls, donation pop-ups, or a bunch of extra features I don't need. So I started CloudLoom.
 
-## What works right now (v0.3.0)
+## What works right now (v0.4.0)
 
 - **1:1 Disk Storage:** Files and folders are stored directly on your drive/NAS with no proprietary format or lock-in.
 - **Docker Compose ready:** Single-container setup with `/cloud` for your files and `/config` for the database, plus optional PostgreSQL.
