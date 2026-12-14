@@ -1,10 +1,11 @@
 const API_BASE = import.meta.env.DEV ? 'http://127.0.0.1:8000' : '';
 
-export async function fetchStorage(folder = '') {
-  const url = folder
-    ? `${API_BASE}/api/storage?folder=${encodeURIComponent(folder)}`
-    : `${API_BASE}/api/storage`;
-  const res = await fetch(url);
+export async function fetchStorage(folder = '', recursive = false) {
+  const params = new URLSearchParams();
+  if (folder) params.set('folder', folder);
+  if (recursive) params.set('recursive', 'true');
+  const query = params.toString() ? `?${params}` : '';
+  const res = await fetch(`${API_BASE}/api/storage${query}`);
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to load files');
@@ -375,6 +376,19 @@ export async function moveItem(name, fromFolder = '', toFolder = '') {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to move item');
+  }
+  return res.json();
+}
+
+export async function renameItem(oldName, newName, folder = '') {
+  const res = await fetch(`${API_BASE}/api/storage/rename`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ old_name: oldName, new_name: newName, folder }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to rename item');
   }
   return res.json();
 }

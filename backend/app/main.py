@@ -13,6 +13,7 @@ from app.core.models import TrashItem
 from app.api.shares import router as shares_router
 from app.api.auth import router as auth_router
 from app.api.settings import router as settings_router
+from datetime import datetime, timedelta, timezone
 from app.api.looms import router as looms_router
 from fastapi.staticfiles import StaticFiles
 from app.core.config import APP_NAME, APP_VERSION, PROJECT_ROOT, STORAGE_DIR
@@ -45,7 +46,7 @@ def health_check():
 ###############################################################
 
 @app.get("/api/storage")
-def storage_check(folder: str = ""):
+def storage_check(folder: str = "", recursive: bool = False):
     storage = []
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
@@ -55,19 +56,21 @@ def storage_check(folder: str = ""):
     if not target_dir.exists() or not target_dir.is_dir():
         raise HTTPException(status_code=404, detail="Folder not found")
 
-    for item in target_dir.iterdir():
-        if item.name.startswith("."):
+    entries = target_dir.rglob("*") if recursive else target_dir.iterdir()
+    for item in entries:
+        rel_parts = item.relative_to(STORAGE_DIR).parts
+        if any (p.startswith(".") for p in rel_parts):
+            continue
+        if recursive and item.is_dir():
             continue
 
-        if item.is_file():
-            size = item.stat().st_size
-        else:
-            size = 0
+        rel_folder = str(item.parent.relative_to(STORAGE_DIR)).replace("\\", "/")
 
         storage.append({
             "name": item.name,
+            "folder": "" if rel_folder == "." else rel_folder,
             "is_folder": item.is_dir(),
-            "size_bytes": size
+            "size_bytes": item.stat().st_size if item.is_file() else 0,
         })
 
     return {"folder": folder or "/", "files": storage}
@@ -145,23 +148,52 @@ def delete_file(name: str, folder: str = ""):
 
     shutil.move(str(target), str(TRASH_DIR / name))
     with SessionLocal() as db:
-        db.merge(TrashItem(name=name, original_folder=folder))
+        db.query(TrashItem).filter(TrashItem.name == name).delete()
+        db.add(TrashItem(name=name, original_folder=folder))
         db.commit()
 
     return {"trashed": name, "status": "ok"}
 
 TRASH_DIR.mkdir(exist_ok=True)
 
+def purge_expired_trash(days: int = 30):
+    cutoff = datetime.now(timezone.utc) - timedelta(days=days)
+    with SessionLocal() as db:
+        expired = db.query(TrashItem).filter(TrashItem.deleted_at < cutoff).all()
+        
+        for record in expired:
+            
+            target = TRASH_DIR / record.name
+            
+            if target.is_dir():
+                shutil.rmtree(target)
+
+            else:
+                target.unlink()
+
+            db.delete(record)
+            
+        if expired:
+            db.commit()
+
 @app.get("/api/trash")
 def list_trash():
+    with SessionLocal() as db:
+        meta = {r.name: r for r in db.query(TrashItem).all()}
+
     items = []
     for item in TRASH_DIR.iterdir():
         if item.name.startswith("."):
             continue
+
+        record = meta.get(item.name)
+
         items.append({
             "name": item.name,
             "is_folder": item.is_dir(),
             "size_bytes": item.stat().st_size if item.is_file() else 0,
+            "original_folder": record.original_folder if record else "",
+            "deleted_at": record.deleted_at.isoformat() if record and record.deleted_at else None,
         })
 
     return {"files": items}
@@ -270,6 +302,32 @@ def move_item(body: MoveItemRequest):
     dst.parent.mkdir(parents=True, exist_ok=True)
     shutil.move (str(src), str(dst))
     return {"moved": body.name, "to": body.to_folder, "status": "ok"}
+
+class RenameItemRequest(BaseModel):
+    old_name: str
+    new_name: str
+    folder: str = ""
+
+@app.post("/api/storage/rename")
+def rename_item(body: RenameItemRequest):
+    for bad in (body.old_name, body.new_name):
+        if "/" in bad or "\\" in bad or ".." in bad:
+            raise HTTPException(status_code=400, detail="Invalid name")
+
+    if ".." in body.folder:
+        raise HTTPException(status_code=400, detail="Invalid folder")
+
+    old_path = STORAGE_DIR / body.folder / body.old_name
+    new_path = STORAGE_DIR / body.folder / body.new_name
+
+    if not old_path.exists():
+        raise HTTPException(status_code=404, detail="Item not found")
+    if new_path.exists():
+        raise HTTPException(status_code=400, detail="Name already taken")
+
+    old_path.rename(new_path)
+    return {"renamed": body.new_name, "status": "ok"}
+
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 

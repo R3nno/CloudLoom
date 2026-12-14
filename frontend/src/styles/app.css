@@ -2,6 +2,26 @@
   box-sizing: border-box;
   margin: 0;
   padding: 0;
+  scrollbar-width: thin;
+  scrollbar-color: color-mix(in srgb, var(--cl-text-muted) 35%, transparent) transparent;
+}
+
+*::-webkit-scrollbar {
+  width: 6px;
+  height: 6px;
+}
+
+*::-webkit-scrollbar-track {
+  background: transparent;
+}
+
+*::-webkit-scrollbar-thumb {
+  background: color-mix(in srgb, var(--cl-text-muted) 32%, transparent);
+  border-radius: 999px;
+}
+
+*::-webkit-scrollbar-thumb:hover {
+  background: color-mix(in srgb, var(--cl-text-muted) 58%, transparent);
 }
 
 body {
@@ -443,11 +463,14 @@ body {
   border: 1px solid transparent;
   border-radius: var(--cl-radius);
   cursor: pointer;
-  transition: background 0.12s ease, border-color 0.12s ease;
+  transition: transform 0.24s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, box-shadow 0.24s ease;
 }
 
 .cl-folder-card:hover {
   background: var(--cl-surface-hover);
+  border-color: rgba(255, 255, 255, 0.35);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.28), 0 0 16px var(--cl-accent-soft);
+  transform: scale(1.03) translateY(-2px);
 }
 
 .cl-folder-card.selected {
@@ -479,14 +502,20 @@ body {
   display: flex;
   flex-direction: column;
   gap: 8px;
-  transition: background 0.12s ease, border-color 0.12s ease, transform 0.12s ease;
+  transition: transform 0.26s cubic-bezier(0.22, 1, 0.36, 1), background 0.16s ease, border-color 0.16s ease, box-shadow 0.26s ease;
 }
 
 .cl-file-card:hover {
   background: var(--cl-surface-hover);
-  border-color: var(--cl-accent-soft);
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.14), 0 0 0 1px var(--cl-accent-soft);
-  transform: translateY(-2px);
+  border-color: rgba(255, 255, 255, 0.55);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38), 0 0 22px var(--cl-accent-soft);
+  transform: scale(1.045) translateY(-3px);
+  z-index: 2;
+}
+
+.cl-file-card:hover .cl-file-preview img,
+.cl-file-card:hover .cl-file-preview video {
+  transform: scale(1.06);
 }
 
 .cl-file-card.selected {
@@ -520,10 +549,12 @@ body {
   color: var(--cl-text-muted);
 }
 
-.cl-file-preview img {
+.cl-file-preview img,
+.cl-file-preview video {
   width: 100%;
   height: 100%;
   object-fit: cover;
+  transition: transform 0.3s cubic-bezier(0.22, 1, 0.36, 1);
 }
 
 /* List View */
@@ -553,16 +584,16 @@ body {
 
 /* Floating Right Inspector Panel (Cloudreve style) */
 .cl-inspector {
-  width: 295px;
+  width: 310px;
   flex-shrink: 0;
   background: var(--cl-surface);
   border: 1px solid var(--cl-border);
   border-radius: var(--cl-radius-lg);
   box-shadow: var(--cl-shadow);
-  padding: 16px;
+  padding: 18px;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   overflow-y: auto;
 }
 
@@ -575,18 +606,25 @@ body {
 
 .cl-inspector-preview {
   width: 100%;
-  height: 170px;
+  height: 190px;
+  padding: 10px;
   border-radius: var(--cl-radius);
   background: var(--cl-surface-2);
-  display: grid;
-  place-items: center;
+  display: flex;
+  align-items: center;
+  justify-content: center;
   overflow: hidden;
+  flex-shrink: 0;
 }
 
-.cl-inspector-preview img {
-  width: 100%;
-  height: 100%;
+.cl-inspector-preview img,
+.cl-inspector-preview video {
+  width: auto;
+  height: auto;
+  max-width: 100%;
+  max-height: 100%;
   object-fit: contain;
+  border-radius: 8px;
 }
 
 .cl-stat-grid {
@@ -1237,6 +1275,64 @@ body {
   cursor: pointer;
   width: 100%;
   height: 100%;
+}
+
+/* Custom CloudLoom Color Picker Popover */
+.cl-color-popover {
+  margin-top: 10px;
+  padding: 14px;
+  border-radius: 14px;
+  background: var(--cl-surface);
+  border: 1px solid var(--cl-border);
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  animation: cl-pop-in 0.16s cubic-bezier(0.16, 1, 0.3, 1);
+}
+
+.cl-slider-group {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  font-size: 0.74rem;
+  color: var(--cl-text-muted);
+}
+
+.cl-hue-slider,
+.cl-range-slider {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 100%;
+  height: 10px;
+  border-radius: 999px;
+  outline: none;
+  cursor: pointer;
+}
+
+.cl-hue-slider {
+  background: linear-gradient(
+    to right,
+    #ff0000 0%,
+    #ffff00 17%,
+    #00ff00 33%,
+    #00ffff 50%,
+    #0000ff 67%,
+    #ff00ff 83%,
+    #ff0000 100%
+  );
+}
+
+.cl-hue-slider::-webkit-slider-thumb,
+.cl-range-slider::-webkit-slider-thumb {
+  -webkit-appearance: none;
+  appearance: none;
+  width: 16px;
+  height: 16px;
+  border-radius: 50%;
+  background: #ffffff;
+  border: 2px solid #0f172a;
+  box-shadow: 0 1px 4px rgba(0, 0, 0, 0.4);
+  cursor: pointer;
 }
 
 /* Rubber-band / Marquee Selection Rectangle */

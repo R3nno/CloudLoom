@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import ColorPicker from './components/ColorPicker.jsx';
 import {
   Check,
   ChevronDown,
@@ -74,6 +75,7 @@ import {
   loginUser,
   logoutUser,
   moveItem,
+  renameItem,
   restoreFromTrash,
   revokeShareLink,
   saveFileContent,
@@ -133,6 +135,7 @@ export default function App() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState('');
   const [search, setSearch] = useState('');
+  const [searchResults, setSearchResults] = useState(null);
   const [selected, setSelected] = useState(null);
   const [selectedItems, setSelectedItems] = useState([]);
   const [sortBy, setSortBy] = useState('name'); // 'name' | 'size' | 'type'
@@ -158,10 +161,17 @@ export default function App() {
   const [showProfileMenu, setShowProfileMenu] = useState(false);
   const [contextMenu, setContextMenu] = useState(null); // { x, y, item }
   const [sidebarMenu, setSidebarMenu] = useState(null); // { x, y, pin?, loom? }
+  const [canvasMenu, setCanvasMenu] = useState(null); // { x, y }
+  function openSidebarMenu(payload) {
+    setContextMenu(null);
+    setCanvasMenu(null);
+    setSidebarMenu(payload);
+  }
   const [confirmDialog, setConfirmDialog] = useState(null); // { title, message, confirmLabel, onConfirm }
   const [showFolderModal, setShowFolderModal] = useState(false);
   const [newFolderName, setNewFolderName] = useState('');
   const [showSettings, setShowSettings] = useState(false);
+  const [showColorPicker, setShowColorPicker] = useState(false);
   const [settingsTab, setSettingsTab] = useState('appearance');
 
   // Admin Users state
@@ -221,6 +231,7 @@ export default function App() {
   const [newTagName, setNewTagName] = useState('');
   const [newTagColor, setNewTagColor] = useState('#38bdf8');
   const [renamingTag, setRenamingTag] = useState(null); // { id, label }
+  const [renamingItem, setRenamingItem] = useState(null); // { oldName, newName }
   const TAG_PRESETS = [
     { id: 'red', label: tagLabels.red || 'Red', color: '#ef4444' },
     { id: 'orange', label: tagLabels.orange || 'Orange', color: '#f97316' },
@@ -345,14 +356,14 @@ export default function App() {
   const folderInputRef = useRef(null);
   const searchInputRef = useRef(null);
 
-  async function loadFiles(folder = currentFolder) {
+  async function loadFiles(folder = currentFolder, recursive = false) {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchStorage(folder);
+      const data = await fetchStorage(folder, recursive);
       const list = data.files || [];
       setItems(list);
-      if (folder === '') {
+      if (folder === '' && !recursive) {
         setRootFolders(list.filter((i) => i.is_folder));
       }
       fetchStorageStats().then((stats) => stats && setDiskStats(stats)).catch(() => {});
@@ -600,6 +611,24 @@ export default function App() {
     setSelectedItems([]);
   }, [currentFolder, category, activeLoom]);
 
+  // Global recursive search across all folders whenever user types in search bar
+  useEffect(() => {
+    const q = search.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    let cancelled = false;
+    fetchStorage('', true)
+      .then((data) => {
+        if (!cancelled) setSearchResults(data.files || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [search]);
+
   useEffect(() => {
     if (!user) return;
     loadLoomsList();
@@ -610,6 +639,24 @@ export default function App() {
     setSelectedItems([]);
   }, [currentFolder, category, activeLoom]);
 
+  // Global recursive search across all folders whenever user types in search bar
+  useEffect(() => {
+    const q = search.trim();
+    if (!q) {
+      setSearchResults(null);
+      return;
+    }
+    let cancelled = false;
+    fetchStorage('', true)
+      .then((data) => {
+        if (!cancelled) setSearchResults(data.files || []);
+      })
+      .catch(() => {});
+    return () => {
+      cancelled = true;
+    };
+  }, [search]);
+
   useEffect(() => {
     if (!user) return;
     if (activeLoom) {
@@ -619,7 +666,8 @@ export default function App() {
     } else if (category === 'shared') {
       loadShares();
     } else {
-      loadFiles(currentFolder);
+      const isCatFilter = ['photos', 'videos', 'music', 'docs'].includes(category);
+      loadFiles(currentFolder, isCatFilter);
     }
   }, [currentFolder, category, user, activeLoom]);
 
@@ -642,6 +690,9 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         setShowInspector((v) => !v);
+      } else if (e.key === 'F2' && selected && category !== 'trash') {
+        e.preventDefault();
+        setRenamingItem({ oldName: selected.name, newName: selected.name });
       } else if (e.key === 'Escape') {
         setSelected(null);
         setSelectedItems([]);
@@ -809,15 +860,49 @@ export default function App() {
 
   const effectiveFolder = activeLoom ? `.looms/${activeLoom.name}` : currentFolder;
 
+  async function handleRenameSubmit(e) {
+    e.preventDefault();
+    if (!renamingItem) return;
+    const next = renamingItem.newName.trim();
+    if (!next || next === renamingItem.oldName) {
+      setRenamingItem(null);
+      return;
+    }
+    setError('');
+    try {
+      await renameItem(renamingItem.oldName, next, effectiveFolder);
+      setRenamingItem(null);
+      setSelected(null);
+      setSelectedItems([]);
+      if (activeLoom) await loadLoomWorkspace(activeLoom);
+      else await loadFiles(currentFolder);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  function getDragBatch() {
+    if (!draggedItem) return [];
+    if (selectedItems.length > 1 && isItemSelected(draggedItem)) {
+      return selectedItems;
+    }
+    return [draggedItem];
+  }
+
   async function handleDropToPath(destFolder) {
-    if (!draggedItem) return;
+    const batch = getDragBatch();
+    if (batch.length === 0) return;
     const srcFolder = category === 'trash' ? '.trash' : effectiveFolder;
     if (destFolder === srcFolder) return;
     setError('');
     try {
-      await moveItem(draggedItem.name, srcFolder, destFolder);
+      for (const item of batch) {
+        await moveItem(item.name, item.folder ?? srcFolder, destFolder);
+      }
       setDraggedItem(null);
       setDropTargetFolder('');
+      setSelected(null);
+      setSelectedItems([]);
       if (category === 'trash') await loadTrash();
       else if (activeLoom) await loadLoomWorkspace(activeLoom);
       else await loadFiles(currentFolder);
@@ -827,13 +912,18 @@ export default function App() {
   }
 
   async function handleDropIntoFolder(targetFolderName) {
-    if (!draggedItem || draggedItem.name === targetFolderName) return;
+    const batch = getDragBatch().filter((i) => i.name !== targetFolderName);
+    if (batch.length === 0) return;
     setError('');
     try {
       const destFolder = [effectiveFolder, targetFolderName].filter(Boolean).join('/');
-      await moveItem(draggedItem.name, effectiveFolder, destFolder);
+      for (const item of batch) {
+        await moveItem(item.name, item.folder ?? effectiveFolder, destFolder);
+      }
       setDraggedItem(null);
       setDropTargetFolder('');
+      setSelected(null);
+      setSelectedItems([]);
       if (activeLoom) await loadLoomWorkspace(activeLoom);
       else await loadFiles(currentFolder);
     } catch (err) {
@@ -905,6 +995,27 @@ export default function App() {
     });
   }
 
+  function handleRestoreAllTrash() {
+    if (trashItems.length === 0) return;
+    setConfirmDialog({
+      title: 'Restore All Items',
+      message: `Restore all ${trashItems.length} item${trashItems.length === 1 ? '' : 's'} back to their original folders?`,
+      confirmLabel: 'Restore All',
+      onConfirm: async () => {
+        try {
+          for (const item of trashItems) {
+            await restoreFromTrash(item.name);
+          }
+          setSelected(null);
+          setSelectedItems([]);
+          await loadTrash();
+        } catch (err) {
+          setError(err.message);
+        }
+      },
+    });
+  }
+
   function handleEmptyTrashAll() {
     if (trashItems.length === 0) return;
     setConfirmDialog({
@@ -929,6 +1040,8 @@ export default function App() {
   function handleContextMenu(e, item) {
     e.preventDefault();
     e.stopPropagation();
+    setCanvasMenu(null);
+    setSidebarMenu(null);
     if (!isItemSelected(item)) {
       setSelected(item);
       setSelectedItems([item]);
@@ -1082,17 +1195,26 @@ export default function App() {
     window.addEventListener('mouseup', onUp);
   }
 
-  const activeList = category === 'trash' ? trashItems : items;
+  const activeList = search.trim() && searchResults !== null
+    ? searchResults
+    : category === 'trash'
+      ? trashItems
+      : items;
   const filtered = activeList
     .filter(
       (item) =>
-        item.name.toLowerCase().includes(search.toLowerCase()) && matchesCategory(item),
+        item.name.toLowerCase().includes(search.toLowerCase()) &&
+        (search.trim() ? true : matchesCategory(item)),
     )
     .sort((a, b) => {
       if (a.is_folder !== b.is_folder) return a.is_folder ? -1 : 1;
       let cmp = 0;
       if (sortBy === 'size') {
         cmp = (a.size_bytes || 0) - (b.size_bytes || 0);
+      } else if (sortBy === 'location') {
+        cmp = (a.original_folder || '').localeCompare(b.original_folder || '');
+      } else if (sortBy === 'deleted_at') {
+        cmp = (a.deleted_at || '').localeCompare(b.deleted_at || '');
       } else if (sortBy === 'type') {
         const extA = a.is_folder ? '' : (a.name.split('.').pop() || '').toLowerCase();
         const extB = b.is_folder ? '' : (b.name.split('.').pop() || '').toLowerCase();
@@ -1228,6 +1350,7 @@ export default function App() {
         if (showProfileMenu) setShowProfileMenu(false);
         if (contextMenu) setContextMenu(null);
         if (sidebarMenu) setSidebarMenu(null);
+        if (canvasMenu) setCanvasMenu(null);
       }}
     >
       {/* Global Topbar */}
@@ -1394,7 +1517,7 @@ export default function App() {
                 </button>
 
                 <div className="cl-profile-footer">
-                  CloudLoom v0.2.0
+                  CloudLoom v0.3.0
                 </div>
               </div>
             )}
@@ -1409,7 +1532,7 @@ export default function App() {
           className="cl-sidebar"
           onContextMenu={(e) => {
             e.preventDefault();
-            setSidebarMenu({
+            openSidebarMenu({
               x: Math.min(e.clientX, window.innerWidth - 210),
               y: Math.min(e.clientY, window.innerHeight - 180),
             });
@@ -1527,7 +1650,7 @@ export default function App() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setSidebarMenu({
+                    openSidebarMenu({
                       x: Math.min(e.clientX, window.innerWidth - 210),
                       y: Math.min(e.clientY, window.innerHeight - 180),
                       pin,
@@ -1614,13 +1737,17 @@ export default function App() {
               }}
               onDragLeave={() => setDropTargetFolder('')}
               onDrop={async (e) => {
-                if (!draggedItem) return;
+                const batch = getDragBatch();
+                if (batch.length === 0) return;
                 e.preventDefault();
-                const item = draggedItem;
                 setDraggedItem(null);
                 setDropTargetFolder('');
                 try {
-                  await deleteItem(item.name, effectiveFolder);
+                  for (const item of batch) {
+                    await deleteItem(item.name, item.folder ?? effectiveFolder);
+                  }
+                  setSelected(null);
+                  setSelectedItems([]);
                   if (activeLoom) await loadLoomWorkspace(activeLoom);
                   else await loadFiles(currentFolder);
                 } catch (err) {
@@ -1645,7 +1772,7 @@ export default function App() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setSidebarMenu({
+                    openSidebarMenu({
                       x: Math.min(e.clientX, window.innerWidth - 210),
                       y: Math.min(e.clientY, window.innerHeight - 160),
                       section: 'looms',
@@ -1700,7 +1827,7 @@ export default function App() {
                       onContextMenu={(e) => {
                         e.preventDefault();
                         e.stopPropagation();
-                        setSidebarMenu({
+                        openSidebarMenu({
                           x: Math.min(e.clientX, window.innerWidth - 210),
                           y: Math.min(e.clientY, window.innerHeight - 160),
                           section: 'looms',
@@ -1761,7 +1888,7 @@ export default function App() {
                   onContextMenu={(e) => {
                     e.preventDefault();
                     e.stopPropagation();
-                    setSidebarMenu({
+                    openSidebarMenu({
                       x: Math.min(e.clientX, window.innerWidth - 210),
                       y: Math.min(e.clientY, window.innerHeight - 160),
                       section: 'tags',
@@ -1792,7 +1919,7 @@ export default function App() {
                     onContextMenu={(e) => {
                       e.preventDefault();
                       e.stopPropagation();
-                      setSidebarMenu({
+                      openSidebarMenu({
                         x: Math.min(e.clientX, window.innerWidth - 210),
                         y: Math.min(e.clientY, window.innerHeight - 180),
                         section: 'tags',
@@ -1911,13 +2038,21 @@ export default function App() {
             </div>
 
             {category === 'trash' && trashItems.length > 0 && selectedItems.length <= 1 && (
-              <button
-                className="cl-tool-btn"
-                style={{ color: 'var(--cl-danger)' }}
-                onClick={handleEmptyTrashAll}
-              >
-                <Trash2 size={15} /> Empty Trash
-              </button>
+              <>
+                <button
+                  className="cl-tool-btn"
+                  onClick={handleRestoreAllTrash}
+                >
+                  <RotateCcw size={15} /> Restore all
+                </button>
+                <button
+                  className="cl-tool-btn"
+                  style={{ color: 'var(--cl-danger)' }}
+                  onClick={handleEmptyTrashAll}
+                >
+                  <Trash2 size={15} /> Empty Trash
+                </button>
+              </>
             )}
 
             {selectedItems.length > 1 ? (
@@ -1957,7 +2092,7 @@ export default function App() {
                       <a
                         className="cl-tool-btn"
                         style={{ textDecoration: 'none' }}
-                        href={getDownloadUrl(selected.name, effectiveFolder)}
+                        href={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder)}
                         download={selected.name}
                         title="Download"
                       >
@@ -2013,6 +2148,16 @@ export default function App() {
             className="cl-content"
             style={{ userSelect: marquee ? 'none' : 'auto' }}
             onMouseDown={handleMarqueeStart}
+            onContextMenu={(e) => {
+              if (e.target.closest('.cl-file-card, .cl-folder-card, .cl-list-row')) return;
+              e.preventDefault();
+              setContextMenu(null);
+              setSidebarMenu(null);
+              setCanvasMenu({
+                x: Math.min(e.clientX, window.innerWidth - 220),
+                y: Math.min(e.clientY, window.innerHeight - 240),
+              });
+            }}
             onClick={(e) => {
               if (justMarqueedRef.current) return;
               if (e.target.closest('.cl-file-card, .cl-folder-card, .cl-list-row')) return;
@@ -2183,17 +2328,37 @@ export default function App() {
               </div>
             ) : viewMode === 'list' ? (
               <div className="cl-list">
-                <div className="cl-list-header">
-                  <span className="cl-sort-col" onClick={() => toggleSort('name')}>
-                    Name {sortBy === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-                  </span>
-                  <span className="cl-sort-col" onClick={() => toggleSort('size')}>
-                    Size {sortBy === 'size' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-                  </span>
-                  <span className="cl-sort-col" onClick={() => toggleSort('type')}>
-                    Type {sortBy === 'type' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
-                  </span>
-                </div>
+                {category === 'trash' ? (
+                  <div className="cl-list-header" style={{ gridTemplateColumns: '1.4fr 1.1fr 145px 95px 85px' }}>
+                    <span className="cl-sort-col" onClick={() => toggleSort('name')}>
+                      Name {sortBy === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                    <span className="cl-sort-col" onClick={() => toggleSort('location')}>
+                      Original Location {sortBy === 'location' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                    <span className="cl-sort-col" onClick={() => toggleSort('deleted_at')}>
+                      Date Deleted {sortBy === 'deleted_at' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                    <span className="cl-sort-col" onClick={() => toggleSort('size')}>
+                      Size {sortBy === 'size' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                    <span className="cl-sort-col" onClick={() => toggleSort('type')}>
+                      Item type {sortBy === 'type' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                  </div>
+                ) : (
+                  <div className="cl-list-header">
+                    <span className="cl-sort-col" onClick={() => toggleSort('name')}>
+                      Name {sortBy === 'name' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                    <span className="cl-sort-col" onClick={() => toggleSort('size')}>
+                      Size {sortBy === 'size' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                    <span className="cl-sort-col" onClick={() => toggleSort('type')}>
+                      Type {sortBy === 'type' ? (sortDir === 'asc' ? '↑' : '↓') : ''}
+                    </span>
+                  </div>
+                )}
                 {filtered.map((item) => (
                   <div
                     key={item.name}
@@ -2209,6 +2374,7 @@ export default function App() {
                       setDropTargetFolder('');
                     }}
                     className={`cl-list-row ${isItemSelected(item) ? 'selected' : ''}`}
+                    style={category === 'trash' ? { gridTemplateColumns: '1.4fr 1.1fr 145px 95px 85px' } : undefined}
                     onClick={(e) => handleSelectItem(e, item)}
                     onContextMenu={(e) => handleContextMenu(e, item)}
                     onDoubleClick={() => {
@@ -2220,7 +2386,7 @@ export default function App() {
                       }
                     }}
                   >
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
                       {item.is_folder ? (
                         <Folder size={18} color="var(--cl-accent)" />
                       ) : isImageFile(item.name) ? (
@@ -2228,13 +2394,23 @@ export default function App() {
                       ) : (
                         <FileText size={18} color="var(--cl-text-muted)" />
                       )}
-                      <span>{item.name}</span>
+                      <span className="cl-folder-name">{item.name}</span>
                     </div>
+                    {category === 'trash' && (
+                      <>
+                        <span className="cl-folder-name" style={{ color: 'var(--cl-text-muted)', fontSize: '0.82rem' }}>
+                          {item.original_folder ? `My Files / ${item.original_folder}` : 'My Files'}
+                        </span>
+                        <span style={{ color: 'var(--cl-text-muted)', fontSize: '0.8rem' }}>
+                          {item.deleted_at ? new Date(item.deleted_at).toLocaleString([], { dateStyle: 'short', timeStyle: 'short' }) : '—'}
+                        </span>
+                      </>
+                    )}
                     <span style={{ color: 'var(--cl-text-muted)' }}>
                       {item.is_folder ? 'Folder' : formatBytes(item.size_bytes)}
                     </span>
                     <span style={{ color: 'var(--cl-text-muted)' }}>
-                      {item.is_folder ? '—' : item.name.split('.').pop()?.toUpperCase()}
+                      {item.is_folder ? 'Folder' : item.name.split('.').pop()?.toUpperCase()}
                     </span>
                   </div>
                 ))}
@@ -2330,10 +2506,10 @@ export default function App() {
                           </div>
                           <div className="cl-file-preview">
                             {isImageFile(file.name) && category !== 'trash' ? (
-                              <img src={getDownloadUrl(file.name, effectiveFolder)} alt={file.name} loading="lazy" />
+                              <img src={getDownloadUrl(file.name, file.folder ?? effectiveFolder)} alt={file.name} loading="lazy" />
                             ) : isVideoFile(file.name) && category !== 'trash' ? (
                               <video
-                                src={getDownloadUrl(file.name, effectiveFolder)}
+                                src={getDownloadUrl(file.name, file.folder ?? effectiveFolder)}
                                 muted
                                 preload="metadata"
                                 style={{ width: '100%', height: '100%', objectFit: 'cover' }}
@@ -2398,9 +2574,9 @@ export default function App() {
                   {selected.is_folder ? (
                     <Folder size={52} color="var(--cl-accent)" />
                   ) : isImageFile(selected.name) && category !== 'trash' ? (
-                    <img src={getDownloadUrl(selected.name, effectiveFolder)} alt={selected.name} />
+                    <img src={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder)} alt={selected.name} />
                   ) : isVideoFile(selected.name) && category !== 'trash' ? (
-                    <video src={getDownloadUrl(selected.name, effectiveFolder)} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
+                    <video src={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder)} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   ) : (
                     <FileText size={52} color="var(--cl-text-muted)" />
                   )}
@@ -2486,7 +2662,7 @@ export default function App() {
                 <a
                   className="cl-btn cl-btn-primary"
                   style={{ textDecoration: 'none' }}
-                  href={getDownloadUrl(selected.name, effectiveFolder)}
+                  href={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder)}
                   download={selected.name}
                 >
                   <Download size={16} /> Download
@@ -2502,6 +2678,104 @@ export default function App() {
           </aside>
         )}
       </div>
+
+      {/* Empty Space Right-Click Context Menu */}
+      {canvasMenu && (
+        <div
+          className="cl-context-menu"
+          style={{ left: canvasMenu.x, top: canvasMenu.y }}
+          onClick={(e) => e.stopPropagation()}
+        >
+          {category === 'trash' ? (
+            <>
+              {trashItems.length > 0 && (
+                <>
+                  <button
+                    className="cl-context-item"
+                    onClick={() => {
+                      setCanvasMenu(null);
+                      handleRestoreAllTrash();
+                    }}
+                  >
+                    <RotateCcw size={15} /> Restore all
+                  </button>
+                  <button
+                    className="cl-context-item danger"
+                    onClick={() => {
+                      setCanvasMenu(null);
+                      handleEmptyTrashAll();
+                    }}
+                  >
+                    <Trash2 size={15} /> Empty Trash
+                  </button>
+                  <div className="cl-nav-divider" style={{ margin: '4px 6px' }} />
+                </>
+              )}
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  setCanvasMenu(null);
+                  loadTrash();
+                }}
+              >
+                <RefreshCw size={15} /> Refresh
+              </button>
+            </>
+          ) : (
+            <>
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  setCanvasMenu(null);
+                  setShowFolderModal(true);
+                }}
+              >
+                <FolderPlus size={15} /> New Folder
+              </button>
+              <div className="cl-nav-divider" style={{ margin: '4px 6px' }} />
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  setCanvasMenu(null);
+                  fileInputRef.current?.click();
+                }}
+              >
+                <Upload size={15} /> File Upload
+              </button>
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  setCanvasMenu(null);
+                  folderInputRef.current?.click();
+                }}
+              >
+                <FolderUp size={15} /> Folder Upload
+              </button>
+              <div className="cl-nav-divider" style={{ margin: '4px 6px' }} />
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  setCanvasMenu(null);
+                  setShowNoteModal(true);
+                }}
+              >
+                <FilePlus2 size={15} /> New Note (.md)
+              </button>
+              <div className="cl-nav-divider" style={{ margin: '4px 6px' }} />
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  setCanvasMenu(null);
+                  if (activeLoom) loadLoomWorkspace(activeLoom);
+                  else loadFiles(currentFolder);
+                }}
+              >
+                <RefreshCw size={15} /> Refresh
+              </button>
+            </>
+          )}
+        </div>
+      )}
 
       {/* Context-Aware Sidebar Right-Click Menu */}
       {sidebarMenu && (
@@ -2652,7 +2926,8 @@ export default function App() {
                 onClick={() => {
                   const item = contextMenu.item;
                   setContextMenu(null);
-                  handleDelete(item);
+                  if (selectedItems.length > 1) handleBulkDelete();
+                  else handleDelete(item);
                 }}
               >
                 <Trash2 size={15} /> Delete forever
@@ -2725,6 +3000,17 @@ export default function App() {
               <button
                 className="cl-context-item"
                 onClick={() => {
+                  const target = contextMenu.item;
+                  setContextMenu(null);
+                  setRenamingItem({ oldName: target.name, newName: target.name });
+                }}
+              >
+                <Pencil size={15} /> Rename
+              </button>
+
+              <button
+                className="cl-context-item"
+                onClick={() => {
                   setSelected(contextMenu.item);
                   setShowInspector(true);
                   setContextMenu(null);
@@ -2764,7 +3050,8 @@ export default function App() {
                 onClick={() => {
                   const item = contextMenu.item;
                   setContextMenu(null);
-                  handleDelete(item);
+                  if (selectedItems.length > 1) handleBulkDelete();
+                  else handleDelete(item);
                 }}
               >
                 <Trash2 size={15} /> Move to trash
@@ -2816,7 +3103,7 @@ export default function App() {
                 <a
                   className="cl-btn cl-btn-primary"
                   style={{ textDecoration: 'none', padding: '7px 12px' }}
-                  href={getDownloadUrl(previewFile.name, effectiveFolder)}
+                  href={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)}
                   download={previewFile.name}
                 >
                   <Download size={15} /> Download
@@ -2829,13 +3116,13 @@ export default function App() {
 
             <div className="cl-preview-stage">
               {isImageFile(previewFile.name) ? (
-                <img src={getDownloadUrl(previewFile.name, effectiveFolder)} alt={previewFile.name} />
+                <img src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} alt={previewFile.name} />
               ) : isVideoFile(previewFile.name) ? (
-                <video src={getDownloadUrl(previewFile.name, effectiveFolder)} controls autoPlay />
+                <video src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} controls autoPlay />
               ) : isAudioFile(previewFile.name) ? (
-                <audio src={getDownloadUrl(previewFile.name, effectiveFolder)} controls autoPlay style={{ width: '100%', maxWidth: 460 }} />
+                <audio src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} controls autoPlay style={{ width: '100%', maxWidth: 460 }} />
               ) : isPdfFile(previewFile.name) ? (
-                <iframe src={getDownloadUrl(previewFile.name, effectiveFolder)} title={previewFile.name} />
+                <iframe src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} title={previewFile.name} />
               ) : isTextFile(previewFile.name) ? (
                 previewError ? (
                   <div className="cl-banner">{previewError}</div>
@@ -2918,6 +3205,34 @@ export default function App() {
               </button>
               <button type="submit" className="cl-btn cl-btn-primary">
                 Create Tag
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* Rename File / Folder Modal (Right-click -> Rename or F2) */}
+      {renamingItem && (
+        <div
+          className="cl-modal-backdrop"
+          onMouseDown={(e) => {
+            if (e.target === e.currentTarget) setRenamingItem(null);
+          }}
+        >
+          <form className="cl-modal" style={{ maxWidth: 380 }} onSubmit={handleRenameSubmit}>
+            <h3 style={{ margin: 0 }}>Rename</h3>
+            <input
+              className="cl-input"
+              autoFocus
+              value={renamingItem.newName}
+              onChange={(e) => setRenamingItem({ ...renamingItem, newName: e.target.value })}
+            />
+            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
+              <button type="button" className="cl-btn" onClick={() => setRenamingItem(null)}>
+                Cancel
+              </button>
+              <button type="submit" className="cl-btn cl-btn-primary">
+                Rename
               </button>
             </div>
           </form>
@@ -3284,20 +3599,23 @@ export default function App() {
                           }}
                         />
                       ))}
-                      <label className="cl-color-picker-btn" title="Pick custom color">
+                      <button
+                        type="button"
+                        className="cl-color-picker-btn"
+                        title="Custom color picker"
+                        onClick={() => setShowColorPicker((v) => !v)}
+                      >
                         <Pipette size={14} />
-                        <input
-                          type="color"
-                          value={accent || '#3b82f6'}
-                          onChange={(e) => setAccent(e.target.value)}
-                        />
-                      </label>
+                      </button>
                       {accent && (
                         <button className="cl-btn" style={{ padding: '4px 10px', fontSize: '0.78rem' }} onClick={() => setAccent('')}>
                           Reset
                         </button>
                       )}
                     </div>
+                    {showColorPicker && (
+                      <ColorPicker value={accent || '#3b82f6'} onChange={(hex) => setAccent(hex)} />
+                    )}
                   </div>
 
                   <div className="cl-settings-card" style={{ gap: 14 }}>
@@ -3547,7 +3865,7 @@ export default function App() {
 
               {settingsTab === 'about' && (
                 <div className="cl-settings-card">
-                  <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.2.0</div>
+                  <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.3.0</div>
                   <div style={{ fontSize: '0.86rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
                     Signed in as <strong style={{ color: 'var(--cl-text)' }}>{user.username}</strong>
                     {user.is_admin ? ' (Admin)' : ''}.<br />
