@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <a href="#what-works-right-now-v030">Features</a> ·
+    <a href="#what-works-right-now-v040">Features</a> ·
     <a href="#running-with-docker-recommended">Docker Setup</a> ·
     <a href="#running-locally-development">Local Dev</a> ·
     <a href="#planned">Planned</a> ·
