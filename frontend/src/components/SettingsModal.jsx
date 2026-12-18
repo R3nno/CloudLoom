@@ -499,7 +499,7 @@ export default function SettingsModal({
 
           {settingsTab === 'about' && (
             <div className="cl-settings-card">
-              <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.4.0</div>
+              <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.5.0</div>
               <div style={{ fontSize: '0.86rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
                 Signed in as <strong style={{ color: 'var(--cl-text)' }}>{user.username}</strong>
                 {user.is_admin ? ' (Admin)' : ''}.<br />
