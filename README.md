@@ -4,7 +4,7 @@
   <p><strong>A completely free, simple, self-hosted cloud storage solution for homelabbers.</strong></p>
 
   <p>
-    <a href="https://github.com/R3nno/CloudLoom/releases"><img src="https://img.shields.io/badge/version-v0.3.0-3b82f6?style=flat-square" alt="Version" /></a>
+    <a href="https://github.com/R3nno/CloudLoom/releases"><img src="https://img.shields.io/badge/version-v0.4.0-3b82f6?style=flat-square" alt="Version" /></a>
     <a href="LICENSE"><img src="https://img.shields.io/github/license/R3nno/CloudLoom?style=flat-square" alt="License" /></a>
     <a href="https://github.com/R3nno/CloudLoom/stargazers"><img src="https://img.shields.io/github/stars/R3nno/CloudLoom?style=flat-square" alt="Stars" /></a>
     <img src="https://img.shields.io/badge/backend-FastAPI-009688?style=flat-square" alt="FastAPI" />
@@ -12,7 +12,7 @@
   </p>
 
   <p>
-    <a href="#what-works-right-now-v030">Features</a> ·
+    <a href="#what-works-right-now-v040">Features</a> ·
     <a href="#running-with-docker-recommended">Docker Setup</a> ·
     <a href="#running-locally-development">Local Dev</a> ·
     <a href="#planned">Planned</a> ·
