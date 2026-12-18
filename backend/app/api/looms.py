@@ -3,14 +3,19 @@
 #############################################################
 
 import shutil
-from fastapi import APIRouter, HTTPException, UploadFile
+from fastapi import APIRouter, Depends, HTTPException, UploadFile
 from pydantic import BaseModel
 
 from app.core.config import STORAGE_DIR
 from app.core.database import SessionLocal
 from app.core.models import Loom
+from app.api.auth import require_user
 
-router = APIRouter(prefix="/api/looms", tags=["looms"])
+router = APIRouter(
+    prefix="/api/looms",
+    tags=["looms"],
+    dependencies=[Depends(require_user)],
+)
 
 LOOMS_DIR = STORAGE_DIR / ".looms"
 LOOMS_DIR.mkdir(exist_ok=True)
@@ -52,7 +57,7 @@ def create_loom(body: CreateLoomRequest):
 @router.get("/{loom_name}/files")
 def list_loom_files(loom_name: str):
     target = LOOMS_DIR / loom_name
-    if not target.exists:
+    if not target.exists():
         raise HTTPException(status_code=404, detail="Loom not found")
 
     items = []
@@ -94,3 +99,41 @@ def delete_loom(loom_id: int):
         db.commit()
 
     return {"deleted": "loom_id", "status": "ok"}
+
+class UpdateLoomRequest(BaseModel):
+    name: str
+    description: str = ""
+    color: str = "#6366f1"
+
+@router.put("/{loom_id}")
+def update_folder(loom_id: int, body: UpdateLoomRequest):
+    new_name = body.name.strip()
+    if not new_name or "/" in new_name or "\\" in new_name or ".." in new_name:
+        raise HTTPException(status_code=400, detail="Invalid item name")
+
+    with SessionLocal() as db:
+        loom = db.query(Loom).filter(Loom.id == loom_id).first()
+        if not loom:
+            raise HTTPException(status_code=404, detail="Item not found")
+
+        if new_name != loom.name:
+            if db.query(Loom).filter(Loom.name == new_name).first():
+                raise HTTPException(status_code=400, detail="Item name already exists")
+
+            old_loom = LOOMS_DIR / loom.name
+            new_loom = LOOMS_DIR / new_name
+            if old_loom.exists():
+                old_loom.rename(new_loom)
+
+        loom.name = new_name
+        loom.description = body.description
+        loom.color = body.color
+        db.commit()
+        db.refresh(loom)
+
+        return {
+            "id": loom.id,
+            "name": loom.name,
+            "description": loom.description,
+            "color": loom.color,
+        }

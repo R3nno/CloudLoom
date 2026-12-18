@@ -5,19 +5,20 @@
 import shutil
 from fastapi.responses import FileResponse
 from fastapi.middleware.cors import CORSMiddleware
-from fastapi import FastAPI, HTTPException, UploadFile
+from fastapi import FastAPI, Depends, HTTPException, UploadFile
 from pydantic import BaseModel
 from app.core.config import APP_NAME, APP_VERSION, STORAGE_DIR
 from app.core.database import SessionLocal, init_db
 from app.core.models import TrashItem
 from app.api.shares import router as shares_router
-from app.api.auth import router as auth_router
+from app.api.auth import require_user, router as auth_router
 from app.api.settings import router as settings_router
 from datetime import datetime, timedelta, timezone
 from app.api.looms import router as looms_router
 from fastapi.staticfiles import StaticFiles
 from app.core.config import APP_NAME, APP_VERSION, PROJECT_ROOT, STORAGE_DIR
 app = FastAPI(title=APP_NAME, version=APP_VERSION)
+init_db()
 app.include_router(shares_router)
 app.include_router(auth_router)
 app.include_router(settings_router)
@@ -35,8 +36,6 @@ app.add_middleware(
     allow_headers=["*"],
 )
 
-# Checks the health of the app in the web-int
-
 @app.get("/api/health")
 def health_check():
     return {"status": "ok", "app": APP_NAME, "online": True}
@@ -45,7 +44,7 @@ def health_check():
 # Reads the storage directory and returns the files within it #
 ###############################################################
 
-@app.get("/api/storage")
+@app.get("/api/storage", dependencies=[Depends(require_user)])
 def storage_check(folder: str = "", recursive: bool = False):
     storage = []
     if ".." in folder:
@@ -80,17 +79,18 @@ def storage_check(folder: str = "", recursive: bool = False):
 # Writes to the STORAGE_DIR and makes the website crash (if something goes wrong) with a clean 400 error #
 ##########################################################################################################
 
-@app.post("/api/folder")
+@app.post("/api/folder", dependencies=[Depends(require_user)])
 def create_folder(name: str, folder: str = ""):
     if "/" in name or "\\" in name or ".." in name or ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid name")
 
-    new_folder = STORAGE_DIR / name
+    base_dir = STORAGE_DIR / folder if folder else STORAGE_DIR
+    new_folder = base_dir / name
 
     if new_folder.exists():
         raise HTTPException(status_code=400, detail="Folder already exists")
 
-    new_folder.mkdir()
+    new_folder.mkdir(parents=True)
     return {"created": name, "status": "ok"}
 
 
@@ -98,7 +98,7 @@ def create_folder(name: str, folder: str = ""):
 # Uploads a file/folder to the Application #
 ############################################
 
-@app.post("/api/storage/upload")
+@app.post("/api/storage/upload", dependencies=[Depends(require_user)])
 def upload_file(file: UploadFile, folder: str = ""):
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
@@ -107,12 +107,12 @@ def upload_file(file: UploadFile, folder: str = ""):
     save_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(save_path, "wb") as destination:
-        shutil.copyfileobj(file.file, destination)
+        shutil.copyfileobj(file.file, destination, length=1024 * 1024)
 
     return {"uploaded": file.filename, "folder": folder or "/", "status": "ok"}
 
 # Downloads a file inside the Application
-@app.get("/api/storage/download")
+@app.get("/api/storage/download", dependencies=[Depends(require_user)])
 def download_file(filename: str, folder: str = ""):
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
@@ -130,7 +130,7 @@ def download_file(filename: str, folder: str = ""):
 TRASH_DIR = STORAGE_DIR / ".trash"
 TRASH_DIR.mkdir(exist_ok=True)
 
-@app.delete("/api/storage")
+@app.delete("/api/storage", dependencies=[Depends(require_user)])
 def delete_file(name: str, folder: str = ""):
     if "/" in name or "\\" in name or ".." in name or ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid name")
@@ -146,7 +146,11 @@ def delete_file(name: str, folder: str = ""):
         else:
             trash_dest.unlink()
 
-    shutil.move(str(target), str(TRASH_DIR / name))
+    try:
+        shutil.move(str(target), str(TRASH_DIR / name))
+    except PermissionError:
+        raise HTTPException(status_code=409, detail="File is currently in use")
+    
     with SessionLocal() as db:
         db.query(TrashItem).filter(TrashItem.name == name).delete()
         db.add(TrashItem(name=name, original_folder=folder))
@@ -176,7 +180,7 @@ def purge_expired_trash(days: int = 30):
         if expired:
             db.commit()
 
-@app.get("/api/trash")
+@app.get("/api/trash", dependencies=[Depends(require_user)])
 def list_trash():
     with SessionLocal() as db:
         meta = {r.name: r for r in db.query(TrashItem).all()}
@@ -199,7 +203,7 @@ def list_trash():
     return {"files": items}
 
 
-@app.post("/api/trash/restore")
+@app.post("/api/trash/restore", dependencies=[Depends(require_user)])
 def restore_file(name: str):
     if "/" in name or "\\" in name or ".." in name:
         raise HTTPException(status_code=400, detail="Invalid name")
@@ -223,7 +227,7 @@ def restore_file(name: str):
     
     return {"restored": name, "status": "ok"}
 
-@app.delete("/api/trash")
+@app.delete("/api/trash", dependencies=[Depends(require_user)])
 def empty_trash(name: str):
     if "/" in name or "\\" in name or ".." in name:
         raise HTTPException(status_code=400, detail="Invalid name")
@@ -245,7 +249,7 @@ def empty_trash(name: str):
 
     return{"deleted_forever": name, "status": "ok"}
 
-@app.get("/api/storage/stats")
+@app.get("/api/storage/stats", dependencies=[Depends(require_user)])
 def storage_stats():
     total, used, free = shutil.disk_usage(STORAGE_DIR)
     percent = round((used / total) * 100, 1) if total else 0
@@ -256,7 +260,7 @@ def storage_stats():
         "percent_used": percent,
     }
 
-@app.get("/api/storage/content")
+@app.get("/api/storage/content", dependencies=[Depends(require_user)])
 def read_file_content(filename: str, folder: str = ""):
     if "/" in filename or "\\" in filename or ".." in filename or ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid path")
@@ -273,7 +277,7 @@ class SaveContentRequest(BaseModel):
     content: str
     folder: str = ""
 
-@app.put("/api/storage/content")
+@app.put("/api/storage/content", dependencies=[Depends(require_user)])
 def save_file_content(body: SaveContentRequest):
     if "/" in body.filename or "\\" in body.filename or ".." in body.filename or ".." in body.folder:
         raise HTTPException(status_code=400, detail="Invalid path")
@@ -288,7 +292,7 @@ class MoveItemRequest(BaseModel):
     from_folder: str = ""
     to_folder: str = ""
 
-@app.post("/api/storage/move")
+@app.post("/api/storage/move", dependencies=[Depends(require_user)])
 def move_item(body: MoveItemRequest):
     if "/" in body.name or "\\" in body.name or ".." in body.name or ".." in body.from_folder or ".." in body.to_folder:
         raise HTTPException(status_code=400, detail="Invalid path")
@@ -308,7 +312,7 @@ class RenameItemRequest(BaseModel):
     new_name: str
     folder: str = ""
 
-@app.post("/api/storage/rename")
+@app.post("/api/storage/rename", dependencies=[Depends(require_user)])
 def rename_item(body: RenameItemRequest):
     for bad in (body.old_name, body.new_name):
         if "/" in bad or "\\" in bad or ".." in bad:
@@ -328,6 +332,50 @@ def rename_item(body: RenameItemRequest):
     old_path.rename(new_path)
     return {"renamed": body.new_name, "status": "ok"}
 
+class CopyItemRequest(BaseModel):
+    name: str
+    from_folder: str = ""
+    to_folder: str = ""
+
+@app.post("/api/storage/copy", dependencies=[Depends(require_user)])
+def copy_item(body: CopyItemRequest):
+    if ".." in body.name or ".." in body.from_folder or ".." in body.to_folder:
+        raise HTTPException(status_code=400, detail="Invalid path")
+
+    src_dir = STORAGE_DIR / body.from_folder if body.from_folder else STORAGE_DIR
+    dst_dir = STORAGE_DIR / body.to_folder if body.to_folder else STORAGE_DIR
+
+    source = src_dir / body.name
+    dest = dst_dir / body.name
+
+    if not source.exists():
+        raise HTTPException(status_code=404, detail="Item not found")
+    if dest.exists():
+        raise HTTPException(status_code=400, detail="Destination already exists")
+
+    dst_dir.mkdir(parents=True, exist_ok=True)
+    if source.is_dir():
+        shutil.copytree(source, dest)
+    else:
+        shutil.copy2(source, dest)
+
+    return {"copied": body.name, "to": body.to_folder, "status": "ok"}
+
+from fastapi import Response
+
+@app.options("/")
+def webdav_root_options():
+    return Response(
+        status_code=200,
+        headers={
+            "DAV": "1, 2",
+            "Allow": "OPTIONS, GET, HEAD, POST, PUT, DELETE, PROPFIND, PROPPATCH, MKCOL, COPY, MOVE, LOCK, UNLOCK",
+            "MS-Author-Via": "DAV",
+        },
+    )
+
+from app.api.webdav import create_webdav_app
+app.mount("/webdav", create_webdav_app())
 
 FRONTEND_DIST = PROJECT_ROOT / "frontend" / "dist"
 

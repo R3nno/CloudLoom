@@ -1,5 +1,12 @@
 import React, { useEffect, useRef, useState } from 'react';
 import ColorPicker from './components/ColorPicker.jsx';
+import MediaPlayer from './components/MediaPlayer.jsx';
+import PreviewModal from './components/PreviewModal.jsx';
+import ShareModal from './components/ShareModal.jsx';
+import SettingsModal from './components/SettingsModal.jsx';
+import ActionModals from './components/ActionModals.jsx';
+import ToastItem from './components/ToastItem.jsx';
+import SyncModal from './components/SyncModal.jsx';
 import {
   Check,
   ChevronDown,
@@ -24,10 +31,12 @@ import {
   List,
   Lock,
   LogOut,
+  Maximize2,
   Music,
   Palette,
   PanelLeft,
   Pencil,
+  PictureInPicture2,
   Pin,
   Pipette,
   Plus,
@@ -45,6 +54,7 @@ import {
 import {
   createFolder,
   createLoom,
+  updateLoom,
   createShareLink,
   createUser,
   deleteFromTrash,
@@ -75,6 +85,7 @@ import {
   loginUser,
   logoutUser,
   moveItem,
+  copyItem,
   renameItem,
   restoreFromTrash,
   revokeShareLink,
@@ -106,6 +117,27 @@ export default function App() {
   const [activeLoom, setActiveLoom] = useState(null);
   const [looms, setLooms] = useState([]);
   const [showLoomModal, setShowLoomModal] = useState(false);
+  const [editingLoom, setEditingLoom] = useState(null); // { id, name, description, color }
+  const [syncLoom, setSyncLoom] = useState(null);
+  const [showLoomColorPicker, setShowLoomColorPicker] = useState(false);
+  const [activeMedia, setActiveMedia] = useState(null); // { file, folder, type: 'video'|'audio', mode: 'preview'|'pip' }
+  const [toasts, setToasts] = useState([]);
+  const [toastPosition, setToastPosition] = useState(() => localStorage.getItem('cl-toast-pos') || 'bottom-right');
+  const [uploadProgress, setUploadProgress] = useState(null); // { name, percent, index, total }
+  const [transferModal, setTransferModal] = useState(null); // { mode: 'copy'|'move', items: [] }
+
+  function addToast(message) {
+    const id = Date.now() + Math.random();
+    setToasts((prev) => [...prev, { id, message }]);
+  }
+
+  function dismissToast(id) {
+    setToasts((prev) => prev.filter((t) => t.id !== id));
+  }
+
+  useEffect(() => {
+    localStorage.setItem('cl-toast-pos', toastPosition);
+  }, [toastPosition]);
   const [newLoomName, setNewLoomName] = useState('');
   const [newLoomDesc, setNewLoomDesc] = useState('');
   const [newLoomColor, setNewLoomColor] = useState('#6366f1');
@@ -575,12 +607,17 @@ export default function App() {
     }
   }
 
-  async function loadLoomWorkspace(loom) {
+  async function loadLoomWorkspace(loom, subfolder = currentFolder) {
     setLoading(true);
     setError('');
     try {
-      const data = await fetchLoomFiles(loom.name);
-      setItems(data.files || []);
+      if (subfolder) {
+        const data = await fetchStorage(`.looms/${loom.name}/${subfolder}`);
+        setItems(data.files || []);
+      } else {
+        const data = await fetchLoomFiles(loom.name);
+        setItems(data.files || []);
+      }
     } catch (err) {
       setError(err.message);
     } finally {
@@ -601,6 +638,27 @@ export default function App() {
       setActiveLoom(created);
       setCategory('all');
       setCurrentFolder('');
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleUpdateLoom(e) {
+    e.preventDefault();
+    if (!editingLoom || !editingLoom.name.trim()) return;
+    setError('');
+    try {
+      const updated = await updateLoom(
+        editingLoom.id,
+        editingLoom.name.trim(),
+        editingLoom.description || '',
+        editingLoom.color || '#6366f1',
+      );
+      setEditingLoom(null);
+      await loadLoomsList();
+      if (activeLoom?.id === updated.id) {
+        setActiveLoom(updated);
+      }
     } catch (err) {
       setError(err.message);
     }
@@ -660,7 +718,7 @@ export default function App() {
   useEffect(() => {
     if (!user) return;
     if (activeLoom) {
-      loadLoomWorkspace(activeLoom);
+      loadLoomWorkspace(activeLoom, currentFolder);
     } else if (category === 'trash') {
       loadTrash();
     } else if (category === 'shared') {
@@ -690,6 +748,14 @@ export default function App() {
       } else if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 'i') {
         e.preventDefault();
         setShowInspector((v) => !v);
+      } else if (e.code === 'Space' && !showSettings && !shareTarget && !renamingItem && !showFolderModal && !showLoomModal && !editingLoom) {
+        if (previewFile || activeMedia?.mode === 'preview') {
+          e.preventDefault();
+          window.dispatchEvent(new Event('cl-close-preview'));
+        } else if (selected && !selected.is_folder && category !== 'trash') {
+          e.preventDefault();
+          openPreview(selected);
+        }
       } else if (e.key === 'F2' && selected && category !== 'trash') {
         e.preventDefault();
         setRenamingItem({ oldName: selected.name, newName: selected.name });
@@ -701,7 +767,7 @@ export default function App() {
     }
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [category, trashItems, items]);
+  }, [category, trashItems, items, selected, previewFile, activeMedia, showSettings, shareTarget, renamingItem, showFolderModal, showLoomModal, editingLoom]);
 
   useEffect(() => {
     document.documentElement.setAttribute('data-theme', theme);
@@ -746,10 +812,12 @@ export default function App() {
     e.preventDefault();
     if (!newFolderName.trim()) return;
     try {
-      await createFolder(newFolderName.trim(), currentFolder);
+      await createFolder(newFolderName.trim(), effectiveFolder);
+      addToast(`Folder "${newFolderName.trim()}" created!`);
       setNewFolderName('');
       setShowFolderModal(false);
-      await loadFiles(currentFolder);
+      if (activeLoom) await loadLoomWorkspace(activeLoom, currentFolder);
+      else await loadFiles(currentFolder);
     } catch (err) {
       setError(err.message);
     }
@@ -757,25 +825,38 @@ export default function App() {
 
   async function handleUploadFiles(fileList) {
     if (!fileList || fileList.length === 0) return;
+    const files = Array.from(fileList);
     setError('');
     try {
-      for (const file of fileList) {
+      for (let idx = 0; idx < files.length; idx++) {
+        const file = files[idx];
+        const onProgress = (percent) => {
+          setUploadProgress({ name: file.name, percent, index: idx + 1, total: files.length });
+        };
+        onProgress(0);
         if (activeLoom) {
-          await uploadLoomFile(activeLoom.name, file);
+          await uploadLoomFile(activeLoom.name, file, onProgress);
         } else {
           // Preserve nested folder structure when using Folder Upload
           const relPath = file.webkitRelativePath || '';
           const relDir = relPath.includes('/') ? relPath.split('/').slice(0, -1).join('/') : '';
           const targetFolder = [currentFolder, relDir].filter(Boolean).join('/');
-          await uploadFile(file, targetFolder);
+          await uploadFile(file, targetFolder, onProgress);
         }
       }
+      setUploadProgress(null);
+      addToast(
+        files.length === 1
+          ? `Uploaded "${files[0].name}"!`
+          : `Uploaded ${files.length} files!`,
+      );
       if (activeLoom) {
-        await loadLoomWorkspace(activeLoom);
+        await loadLoomWorkspace(activeLoom, currentFolder);
       } else {
         await loadFiles(currentFolder);
       }
     } catch (err) {
+      setUploadProgress(null);
       setError(err.message);
     }
   }
@@ -804,9 +885,14 @@ export default function App() {
       confirmLabel: 'Move to Trash',
       onConfirm: async () => {
         try {
+          if (activeMedia?.file?.name === item.name) {
+            setActiveMedia(null);
+            await new Promise((r) => setTimeout(r, 120));
+          }
           await deleteItem(item.name, effectiveFolder);
+          addToast(`Moved "${item.name}" to Trash!`);
           if (selected?.name === item.name) setSelected(null);
-          if (activeLoom) await loadLoomWorkspace(activeLoom);
+          if (activeLoom) await loadLoomWorkspace(activeLoom, currentFolder);
           else await loadFiles(currentFolder);
         } catch (err) {
           setError(err.message);
@@ -858,7 +944,9 @@ export default function App() {
     setTimeout(() => setCopiedToken(''), 1800);
   }
 
-  const effectiveFolder = activeLoom ? `.looms/${activeLoom.name}` : currentFolder;
+  const effectiveFolder = activeLoom
+    ? [`.looms/${activeLoom.name}`, currentFolder].filter(Boolean).join('/')
+    : currentFolder;
 
   async function handleRenameSubmit(e) {
     e.preventDefault();
@@ -871,6 +959,7 @@ export default function App() {
     setError('');
     try {
       await renameItem(renamingItem.oldName, next, effectiveFolder);
+      addToast(`Renamed to "${next}"`);
       setRenamingItem(null);
       setSelected(null);
       setSelectedItems([]);
@@ -889,20 +978,29 @@ export default function App() {
     return [draggedItem];
   }
 
-  async function handleDropToPath(destFolder) {
+  async function handleDropToPath(destFolder, isCopy = false) {
     const batch = getDragBatch();
     if (batch.length === 0) return;
     const srcFolder = category === 'trash' ? '.trash' : effectiveFolder;
-    if (destFolder === srcFolder) return;
+    if (destFolder === srcFolder && !isCopy) return;
     setError('');
     try {
       for (const item of batch) {
-        await moveItem(item.name, item.folder ?? srcFolder, destFolder);
+        if (isCopy) {
+          await copyItem(item.name, item.folder ?? srcFolder, destFolder);
+        } else {
+          await moveItem(item.name, item.folder ?? srcFolder, destFolder);
+        }
       }
       setDraggedItem(null);
       setDropTargetFolder('');
       setSelected(null);
       setSelectedItems([]);
+      addToast(
+        isCopy
+          ? `Copied ${batch.length === 1 ? `"${batch[0].name}"` : `${batch.length} items`}!`
+          : `Moved ${batch.length === 1 ? `"${batch[0].name}"` : `${batch.length} items`}!`,
+      );
       if (category === 'trash') await loadTrash();
       else if (activeLoom) await loadLoomWorkspace(activeLoom);
       else await loadFiles(currentFolder);
@@ -911,19 +1009,51 @@ export default function App() {
     }
   }
 
-  async function handleDropIntoFolder(targetFolderName) {
+  async function handleDropIntoFolder(targetFolderName, isCopy = false) {
     const batch = getDragBatch().filter((i) => i.name !== targetFolderName);
     if (batch.length === 0) return;
     setError('');
     try {
       const destFolder = [effectiveFolder, targetFolderName].filter(Boolean).join('/');
       for (const item of batch) {
-        await moveItem(item.name, item.folder ?? effectiveFolder, destFolder);
+        if (isCopy) {
+          await copyItem(item.name, item.folder ?? effectiveFolder, destFolder);
+        } else {
+          await moveItem(item.name, item.folder ?? effectiveFolder, destFolder);
+        }
       }
       setDraggedItem(null);
       setDropTargetFolder('');
       setSelected(null);
       setSelectedItems([]);
+      addToast(
+        isCopy
+          ? `Copied ${batch.length === 1 ? `"${batch[0].name}"` : `${batch.length} items`} to ${targetFolderName}!`
+          : `Moved ${batch.length === 1 ? `"${batch[0].name}"` : `${batch.length} items`} to ${targetFolderName}!`,
+      );
+      if (activeLoom) await loadLoomWorkspace(activeLoom);
+      else await loadFiles(currentFolder);
+    } catch (err) {
+      setError(err.message);
+    }
+  }
+
+  async function handleTransferTo(destFolder) {
+    if (!transferModal) return;
+    const { mode, items: batch } = transferModal;
+    setTransferModal(null);
+    setError('');
+    try {
+      for (const item of batch) {
+        const from = item.folder ?? effectiveFolder;
+        if (mode === 'copy') await copyItem(item.name, from, destFolder);
+        else await moveItem(item.name, from, destFolder);
+      }
+      addToast(
+        mode === 'copy'
+          ? `Copied ${batch.length === 1 ? `"${batch[0].name}"` : `${batch.length} items`}!`
+          : `Moved ${batch.length === 1 ? `"${batch[0].name}"` : `${batch.length} items`}!`,
+      );
       if (activeLoom) await loadLoomWorkspace(activeLoom);
       else await loadFiles(currentFolder);
     } catch (err) {
@@ -1051,9 +1181,34 @@ export default function App() {
     setContextMenu({ x, y, item });
   }
 
-  async function openPreview(file, startEditing = false) {
+  async function openPreview(file, startEditing = false, event = null) {
     if (file.is_folder || category === 'trash') return;
-    setPreviewFile(file);
+    let origin = { x: 0, y: 24 };
+    const rect = event?.currentTarget?.getBoundingClientRect?.();
+    if (rect) {
+      origin = {
+        x: Math.round(rect.left + rect.width / 2 - window.innerWidth / 2),
+        y: Math.round(rect.top + rect.height / 2 - window.innerHeight / 2),
+      };
+    }
+    if (isVideoFile(file.name) || isAudioFile(file.name)) {
+      const folder = file.folder ?? effectiveFolder;
+      setPreviewFile(null);
+      setActiveMedia((prev) => {
+        if (prev && prev.file.name === file.name && (prev.folder || '') === (folder || '')) {
+          return { ...prev, mode: 'preview', origin };
+        }
+        return {
+          file,
+          folder,
+          type: isVideoFile(file.name) ? 'video' : 'audio',
+          mode: 'preview',
+          origin,
+        };
+      });
+      return;
+    }
+    setPreviewFile({ ...file, _origin: origin });
     setPreviewText('');
     setPreviewEditing(startEditing);
     setPreviewError('');
@@ -1538,18 +1693,24 @@ export default function App() {
             });
           }}
           onDragOver={(e) => {
-            if (!draggedItem?.is_folder) return;
+            const batch = getDragBatch().filter((i) => i.is_folder);
+            if (batch.length === 0) return;
             e.preventDefault();
           }}
           onDrop={(e) => {
-            if (!draggedItem?.is_folder) return;
+            const batch = getDragBatch().filter((i) => i.is_folder);
+            if (batch.length === 0) return;
             e.preventDefault();
-            const fullPath = [currentFolder, draggedItem.name].filter(Boolean).join('/');
-            if (!sidebarConfig.pinned.some((p) => p.folder === fullPath)) {
-              updateSidebarConfig({
-                pinned: [...sidebarConfig.pinned, { label: draggedItem.name, folder: fullPath }],
-              });
+            const existing = new Set(sidebarConfig.pinned.map((p) => p.folder));
+            const nextPins = [...sidebarConfig.pinned];
+            for (const item of batch) {
+              const fullPath = [item.folder ?? effectiveFolder, item.name].filter(Boolean).join('/');
+              if (!existing.has(fullPath)) {
+                existing.add(fullPath);
+                nextPins.push({ label: item.name, folder: fullPath });
+              }
             }
+            updateSidebarConfig({ pinned: nextPins });
             setDraggedItem(null);
             setDropTargetFolder('');
           }}
@@ -1581,7 +1742,7 @@ export default function App() {
               onDrop={(e) => {
                 if (!draggedItem) return;
                 e.preventDefault();
-                handleDropToPath('');
+                handleDropToPath('', e.ctrlKey || e.metaKey);
               }}
             >
               <button
@@ -1626,7 +1787,7 @@ export default function App() {
                     onDrop={(e) => {
                       if (!draggedItem) return;
                       e.preventDefault();
-                      handleDropToPath(folder.name);
+                      handleDropToPath(folder.name, e.ctrlKey || e.metaKey);
                     }}
                     onClick={() => {
                       setCategory('all');
@@ -1667,7 +1828,7 @@ export default function App() {
                     if (!draggedItem || draggedItem.is_folder) return;
                     e.preventDefault();
                     e.stopPropagation();
-                    handleDropToPath(pin.folder);
+                    handleDropToPath(pin.folder, e.ctrlKey || e.metaKey);
                   }}
                   onClick={() => {
                     setActiveLoom(null);
@@ -1843,7 +2004,7 @@ export default function App() {
                       onDrop={(e) => {
                         if (!draggedItem) return;
                         e.preventDefault();
-                        handleDropToPath(`.looms/${loom.name}`);
+                        handleDropToPath(`.looms/${loom.name}`, e.ctrlKey || e.metaKey);
                       }}
                       onClick={() => {
                         setActiveLoom(loom);
@@ -1941,22 +2102,27 @@ export default function App() {
             )}
           </nav>
 
-          <div className="cl-storage-card">
-            <div style={{ display: 'flex', justifyContent: 'space-between', fontWeight: 600 }}>
-              <span>Storage</span>
-              <span style={{ color: 'var(--cl-accent)' }}>
-                {diskStats ? `${diskStats.percent_used}% full` : 'Local'}
+          <div
+            className="cl-storage-card"
+            title={diskStats ? `${formatBytes(diskStats.free_bytes)} free of ${formatBytes(diskStats.total_bytes)}` : undefined}
+          >
+            <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', fontWeight: 600 }}>
+              <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7 }}>
+                <Cloud size={15} style={{ color: 'var(--cl-accent)' }} /> Storage
+              </span>
+              <span style={{ fontSize: '0.76rem', color: 'var(--cl-text-muted)' }}>
+                {diskStats ? `${diskStats.percent_used}%` : 'Local'}
               </span>
             </div>
-            <div className="cl-storage-bar">
+            <div className="cl-storage-bar" style={{ height: 5 }}>
               <div
                 className="cl-storage-fill"
                 style={{ width: `${diskStats ? Math.min(100, diskStats.percent_used) : 0}%` }}
               />
             </div>
-            <div style={{ color: 'var(--cl-text-muted)' }}>
+            <div style={{ fontSize: '0.78rem', color: 'var(--cl-text-muted)', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis' }}>
               {diskStats
-                ? `${formatBytes(diskStats.used_bytes)} / ${formatBytes(diskStats.total_bytes)} (${formatBytes(diskStats.free_bytes)} free)`
+                ? `${formatBytes(diskStats.used_bytes)} of ${formatBytes(diskStats.total_bytes)} used`
                 : `${formatBytes(totalBytes)} used`}
             </div>
           </div>
@@ -2112,6 +2278,15 @@ export default function App() {
               </>
             )}
 
+            {activeLoom && (
+              <button
+                className="cl-tool-btn"
+                title="Sync this Loom via WebDAV"
+                onClick={() => setSyncLoom(activeLoom)}
+              >
+                <HardDrive size={15} /> Sync
+              </button>
+            )}
             <button
               className="cl-tool-btn"
               title="Details / Properties"
@@ -2382,7 +2557,7 @@ export default function App() {
                         setCurrentFolder(currentFolder ? `${currentFolder}/${item.name}` : item.name);
                         setSelected(null);
                       } else {
-                        openPreview(item);
+                        openPreview(item, false, e);
                       }
                     }}
                   >
@@ -2450,7 +2625,7 @@ export default function App() {
                             if (!draggedItem) return;
                             e.preventDefault();
                             e.stopPropagation();
-                            handleDropIntoFolder(folder.name);
+                            handleDropIntoFolder(folder.name, e.ctrlKey || e.metaKey);
                           }}
                           onDoubleClick={() => {
                             setCurrentFolder(
@@ -2488,7 +2663,7 @@ export default function App() {
                           className={`cl-file-card ${isItemSelected(file) ? 'selected' : ''}`}
                           onClick={(e) => handleSelectItem(e, file)}
                           onContextMenu={(e) => handleContextMenu(e, file)}
-                          onDoubleClick={() => openPreview(file)}
+                          onDoubleClick={(e) => openPreview(file, false, e)}
                         >
                           <div className="cl-file-header">
                             {isImageFile(file.name) ? (
@@ -2841,16 +3016,36 @@ export default function App() {
                 <Plus size={15} /> New Loom
               </button>
               {sidebarMenu.loom && (
-                <button
-                  className="cl-context-item danger"
-                  onClick={() => {
-                    const target = sidebarMenu.loom;
-                    setSidebarMenu(null);
-                    handleDeleteLoom(target);
-                  }}
-                >
-                  <Trash2 size={15} /> Delete "{sidebarMenu.loom.name}"
-                </button>
+                <>
+                  <button
+                    className="cl-context-item"
+                    onClick={() => {
+                      setSyncLoom(sidebarMenu.loom);
+                      setSidebarMenu(null);
+                    }}
+                  >
+                    <HardDrive size={15} /> Sync (WebDAV)
+                  </button>
+                  <button
+                    className="cl-context-item"
+                    onClick={() => {
+                      setEditingLoom({ ...sidebarMenu.loom });
+                      setSidebarMenu(null);
+                    }}
+                  >
+                    <Settings size={15} /> Loom properties
+                  </button>
+                  <button
+                    className="cl-context-item danger"
+                    onClick={() => {
+                      const target = sidebarMenu.loom;
+                      setSidebarMenu(null);
+                      handleDeleteLoom(target);
+                    }}
+                  >
+                    <Trash2 size={15} /> Delete "{sidebarMenu.loom.name}"
+                  </button>
+                </>
               )}
             </>
           ) : sidebarMenu.pin ? (
@@ -3007,6 +3202,26 @@ export default function App() {
               >
                 <Pencil size={15} /> Rename
               </button>
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  const batch = selectedItems.length > 1 && isItemSelected(contextMenu.item) ? selectedItems : [contextMenu.item];
+                  setContextMenu(null);
+                  setTransferModal({ mode: 'copy', items: batch });
+                }}
+              >
+                <Copy size={15} /> Copy to...
+              </button>
+              <button
+                className="cl-context-item"
+                onClick={() => {
+                  const batch = selectedItems.length > 1 && isItemSelected(contextMenu.item) ? selectedItems : [contextMenu.item];
+                  setContextMenu(null);
+                  setTransferModal({ mode: 'move', items: batch });
+                }}
+              >
+                <Folder size={15} /> Move to...
+              </button>
 
               <button
                 className="cl-context-item"
@@ -3061,822 +3276,225 @@ export default function App() {
         </div>
       )}
 
-      {/* Rich Preview Lightbox Modal (Double-click any file!) */}
-      {previewFile && (
+      <PreviewModal
+        previewFile={previewFile}
+        setPreviewFile={setPreviewFile}
+        previewText={previewText}
+        setPreviewText={setPreviewText}
+        previewEditing={previewEditing}
+        setPreviewEditing={setPreviewEditing}
+        previewSaving={previewSaving}
+        previewError={previewError}
+        handleSaveNote={handleSaveNote}
+        activeMedia={activeMedia}
+        setActiveMedia={setActiveMedia}
+        effectiveFolder={effectiveFolder}
+        getDownloadUrl={getDownloadUrl}
+        formatBytes={formatBytes}
+        isImageFile={isImageFile}
+        isPdfFile={isPdfFile}
+        isTextFile={isTextFile}
+      />
+
+      <ActionModals
+        showNewTagModal={showNewTagModal}
+        setShowNewTagModal={setShowNewTagModal}
+        handleCreateTag={handleCreateTag}
+        newTagName={newTagName}
+        setNewTagName={setNewTagName}
+        newTagColor={newTagColor}
+        setNewTagColor={setNewTagColor}
+        renamingItem={renamingItem}
+        setRenamingItem={setRenamingItem}
+        handleRenameSubmit={handleRenameSubmit}
+        renamingTag={renamingTag}
+        setRenamingTag={setRenamingTag}
+        renameTag={renameTag}
+        confirmDialog={confirmDialog}
+        setConfirmDialog={setConfirmDialog}
+        showNoteModal={showNoteModal}
+        setShowNoteModal={setShowNoteModal}
+        handleCreateNote={handleCreateNote}
+        newNoteName={newNoteName}
+        setNewNoteName={setNewNoteName}
+        showLoomModal={showLoomModal}
+        setShowLoomModal={setShowLoomModal}
+        handleCreateLoom={handleCreateLoom}
+        newLoomName={newLoomName}
+        setNewLoomName={setNewLoomName}
+        newLoomDesc={newLoomDesc}
+        setNewLoomDesc={setNewLoomDesc}
+        newLoomColor={newLoomColor}
+        setNewLoomColor={setNewLoomColor}
+        editingLoom={editingLoom}
+        setEditingLoom={setEditingLoom}
+        handleUpdateLoom={handleUpdateLoom}
+        showLoomColorPicker={showLoomColorPicker}
+        setShowLoomColorPicker={setShowLoomColorPicker}
+        handleDeleteLoom={handleDeleteLoom}
+        showFolderModal={showFolderModal}
+        setShowFolderModal={setShowFolderModal}
+        handleCreateFolder={handleCreateFolder}
+        newFolderName={newFolderName}
+        setNewFolderName={setNewFolderName}
+      />
+
+      <ShareModal
+        shareTarget={shareTarget}
+        setShareTarget={setShareTarget}
+        createdShare={createdShare}
+        getFullShareUrl={getFullShareUrl}
+        copyText={copyText}
+        copiedToken={copiedToken}
+        handleCreateShare={handleCreateShare}
+        sharePassword={sharePassword}
+        setSharePassword={setSharePassword}
+        shareMaxDownloads={shareMaxDownloads}
+        setShareMaxDownloads={setShareMaxDownloads}
+        shareExpiresHours={shareExpiresHours}
+        setShareExpiresHours={setShareExpiresHours}
+      />
+
+      {/* Copy to / Move to Destination Picker Modal */}
+      {transferModal && (
+        <div className="cl-modal-backdrop" onClick={() => setTransferModal(null)}>
+          <div className="cl-modal" style={{ maxWidth: 400 }} onClick={(e) => e.stopPropagation()}>
+            <div className="cl-inspector-header">
+              <h3 style={{ margin: 0 }}>
+                {transferModal.mode === 'copy' ? 'Copy to...' : 'Move to...'}
+              </h3>
+              <button className="cl-icon-btn" onClick={() => setTransferModal(null)}>
+                <X size={16} />
+              </button>
+            </div>
+            <div style={{ display: 'flex', flexDirection: 'column', gap: 6, maxHeight: 280, overflowY: 'auto' }}>
+              <button className="cl-nav-item" onClick={() => handleTransferTo('')}>
+                <Home size={16} /> My Files (Root)
+              </button>
+              {rootFolders.map((f) => (
+                <button key={f.name} className="cl-nav-item" onClick={() => handleTransferTo(f.name)}>
+                  <Folder size={16} /> {f.name}
+                </button>
+              ))}
+              {looms.length > 0 && <div className="cl-nav-divider" />}
+              {looms.map((l) => (
+                <button key={l.id} className="cl-nav-item" onClick={() => handleTransferTo(`.looms/${l.name}`)}>
+                  <span style={{ width: 10, height: 10, borderRadius: '50%', background: l.color || 'var(--cl-accent)' }} />
+                  {l.name}
+                </button>
+              ))}
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Stacking PiP-aware Notification Toasts + Live Upload Progress */}
+      {(toasts.length > 0 || uploadProgress) && (
         <div
-          className="cl-modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setPreviewFile(null);
-          }}
+          className="cl-toast-stack"
+          style={(() => {
+            const isTop = toastPosition.startsWith('top');
+            const isLeft = toastPosition.endsWith('left');
+            const isCenter = toastPosition.endsWith('center');
+            const pipOffset =
+              toastPosition === 'bottom-right' && activeMedia?.mode === 'pip'
+                ? activeMedia.type === 'video'
+                  ? 286
+                  : 132
+                : 20;
+            return {
+              '--toast-out-x': isLeft ? '-48px' : isCenter ? '0px' : '48px',
+              '--toast-out-y': isCenter ? (isTop ? '-36px' : '36px') : '0px',
+              ...(isTop ? { top: 72 } : { bottom: pipOffset }),
+              ...(isLeft
+                ? { left: 20, right: 'auto' }
+                : isCenter
+                  ? { left: '50%', right: 'auto', transform: 'translateX(-50%)' }
+                  : { right: 20, left: 'auto' }),
+              flexDirection: isTop ? 'column' : 'column-reverse',
+            };
+          })()}
         >
-          <div className="cl-preview-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="cl-preview-header">
-              <div style={{ display: 'flex', alignItems: 'center', gap: 10, minWidth: 0 }}>
-                <strong style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
-                  {previewFile.name}
-                </strong>
-                <span style={{ fontSize: '0.8rem', color: 'var(--cl-text-muted)' }}>
-                  {formatBytes(previewFile.size_bytes)}
+          {uploadProgress && (
+            <div className="cl-toast" style={{ flexDirection: 'column', alignItems: 'stretch', gap: 6 }}>
+              <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 8 }}>
+                <span style={{ display: 'inline-flex', alignItems: 'center', gap: 7, minWidth: 0 }}>
+                  <Upload size={14} style={{ color: 'var(--cl-accent)', flexShrink: 0 }} />
+                  <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
+                    {uploadProgress.total > 1
+                      ? `Uploading (${uploadProgress.index}/${uploadProgress.total}): ${uploadProgress.name}`
+                      : `Uploading ${uploadProgress.name}`}
+                  </span>
+                </span>
+                <span style={{ fontSize: '0.76rem', color: 'var(--cl-text-muted)', flexShrink: 0 }}>
+                  {uploadProgress.percent}%
                 </span>
               </div>
-              <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                {isTextFile(previewFile.name) && (
-                  previewEditing ? (
-                    <button
-                      className="cl-btn cl-btn-primary"
-                      style={{ padding: '7px 12px' }}
-                      disabled={previewSaving}
-                      onClick={handleSaveNote}
-                    >
-                      {previewSaving ? 'Saving...' : 'Save'}
-                    </button>
-                  ) : (
-                    <button
-                      className="cl-btn"
-                      style={{ padding: '7px 12px' }}
-                      onClick={() => setPreviewEditing(true)}
-                    >
-                      Edit
-                    </button>
-                  )
-                )}
-                <a
-                  className="cl-btn cl-btn-primary"
-                  style={{ textDecoration: 'none', padding: '7px 12px' }}
-                  href={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)}
-                  download={previewFile.name}
-                >
-                  <Download size={15} /> Download
-                </a>
-                <button className="cl-icon-btn" onClick={() => setPreviewFile(null)}>
-                  <X size={18} />
-                </button>
+              <div className="cl-storage-bar" style={{ height: 4, margin: 0 }}>
+                <div className="cl-storage-fill" style={{ width: `${uploadProgress.percent}%` }} />
               </div>
             </div>
-
-            <div className="cl-preview-stage">
-              {isImageFile(previewFile.name) ? (
-                <img src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} alt={previewFile.name} />
-              ) : isVideoFile(previewFile.name) ? (
-                <video src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} controls autoPlay />
-              ) : isAudioFile(previewFile.name) ? (
-                <audio src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} controls autoPlay style={{ width: '100%', maxWidth: 460 }} />
-              ) : isPdfFile(previewFile.name) ? (
-                <iframe src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} title={previewFile.name} />
-              ) : isTextFile(previewFile.name) ? (
-                previewError ? (
-                  <div className="cl-banner">{previewError}</div>
-                ) : previewEditing ? (
-                  <div className="cl-editor-wrap">
-                    <div className="cl-editor-toolbar">
-                      <button type="button" className="cl-editor-btn" onClick={() => setPreviewText((t) => `${t}# `)}>H1</button>
-                      <button type="button" className="cl-editor-btn" onClick={() => setPreviewText((t) => `${t}## `)}>H2</button>
-                      <button type="button" className="cl-editor-btn" onClick={() => setPreviewText((t) => `${t}**bold**`)}>B</button>
-                      <button type="button" className="cl-editor-btn" style={{ fontStyle: 'italic' }} onClick={() => setPreviewText((t) => `${t}*italic*`)}>I</button>
-                      <button type="button" className="cl-editor-btn" onClick={() => setPreviewText((t) => `${t}\n- `)}>• List</button>
-                      <button type="button" className="cl-editor-btn" onClick={() => setPreviewText((t) => `${t}\`code\``)}>{'</>'}</button>
-                    </div>
-                    <textarea
-                      className="cl-editor-area"
-                      autoFocus
-                      placeholder="Start writing..."
-                      value={previewText}
-                      onChange={(e) => setPreviewText(e.target.value)}
-                      onKeyDown={(e) => {
-                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === 's') {
-                          e.preventDefault();
-                          handleSaveNote();
-                        }
-                      }}
-                    />
-                    <div className="cl-editor-footer">
-                      <span>
-                        {previewText.trim() ? previewText.trim().split(/\s+/).length : 0} words • {previewText.length} chars
-                      </span>
-                      <span>Ctrl+S to save</span>
-                    </div>
-                  </div>
-                ) : (
-                  <pre className="cl-preview-text">{previewText || '(Empty file)'}</pre>
-                )
-              ) : (
-                <div style={{ textAlign: 'center', color: 'var(--cl-text-muted)' }}>
-                  <FileText size={48} style={{ marginBottom: 10 }} />
-                  <div>No preview available for this file type.</div>
-                </div>
-              )}
-            </div>
-          </div>
+          )}
+          {toasts.map((t) => (
+            <ToastItem key={t.id} toast={t} onDismiss={dismissToast} />
+          ))}
         </div>
       )}
 
-      {/* Create Custom Tag Modal */}
-      {showNewTagModal && (
-        <div
-          className="cl-modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowNewTagModal(false);
-          }}
-        >
-          <form className="cl-modal" style={{ maxWidth: 360 }} onSubmit={handleCreateTag}>
-            <h3 style={{ margin: 0 }}>New Tag</h3>
-            <input
-              className="cl-input"
-              autoFocus
-              placeholder="e.g. Work, School, Clips"
-              value={newTagName}
-              onChange={(e) => setNewTagName(e.target.value)}
-              required
-            />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: '0.84rem', color: 'var(--cl-text-muted)' }}>Color:</span>
-              <label className="cl-color-picker-btn" style={{ background: newTagColor, borderColor: 'var(--cl-text)' }} title="Pick tag color">
-                <Pipette size={13} color="#fff" />
-                <input
-                  type="color"
-                  value={newTagColor}
-                  onChange={(e) => setNewTagColor(e.target.value)}
-                />
-              </label>
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="cl-btn" onClick={() => setShowNewTagModal(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="cl-btn cl-btn-primary">
-                Create Tag
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
+      <SyncModal
+        syncLoom={syncLoom}
+        onClose={() => setSyncLoom(null)}
+        onCopy={(text) => {
+          navigator.clipboard.writeText(text);
+          addToast('Copied to clipboard!');
+        }}
+      />
 
-      {/* Rename File / Folder Modal (Right-click -> Rename or F2) */}
-      {renamingItem && (
-        <div
-          className="cl-modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setRenamingItem(null);
-          }}
-        >
-          <form className="cl-modal" style={{ maxWidth: 380 }} onSubmit={handleRenameSubmit}>
-            <h3 style={{ margin: 0 }}>Rename</h3>
-            <input
-              className="cl-input"
-              autoFocus
-              value={renamingItem.newName}
-              onChange={(e) => setRenamingItem({ ...renamingItem, newName: e.target.value })}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="cl-btn" onClick={() => setRenamingItem(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="cl-btn cl-btn-primary">
-                Rename
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Rename Tag Modal */}
-      {renamingTag && (
-        <div
-          className="cl-modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setRenamingTag(null);
-          }}
-        >
-          <form
-            className="cl-modal"
-            style={{ maxWidth: 360 }}
-            onSubmit={(e) => {
-              e.preventDefault();
-              renameTag(renamingTag.id, renamingTag.label);
-              setRenamingTag(null);
-            }}
-          >
-            <h3 style={{ margin: 0 }}>Rename Tag</h3>
-            <input
-              className="cl-input"
-              autoFocus
-              value={renamingTag.label}
-              onChange={(e) => setRenamingTag({ ...renamingTag, label: e.target.value })}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="cl-btn" onClick={() => setRenamingTag(null)}>
-                Cancel
-              </button>
-              <button type="submit" className="cl-btn cl-btn-primary">
-                Save
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Custom Centered Confirm Dialog (always above Settings!) */}
-      {confirmDialog && (
-        <div className="cl-modal-backdrop" style={{ zIndex: 120 }} onClick={() => setConfirmDialog(null)}>
-          <div className="cl-modal" style={{ maxWidth: 390 }} onClick={(e) => e.stopPropagation()}>
-            <div className="cl-inspector-header">
-              <h3 style={{ margin: 0 }}>{confirmDialog.title}</h3>
-              <button className="cl-icon-btn" onClick={() => setConfirmDialog(null)}>
-                <X size={16} />
-              </button>
-            </div>
-            <div style={{ fontSize: '0.9rem', color: 'var(--cl-text-muted)', lineHeight: 1.55 }}>
-              {confirmDialog.message}
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-              <button className="cl-btn" onClick={() => setConfirmDialog(null)}>
-                Cancel
-              </button>
-              <button
-                className="cl-btn"
-                style={{ background: 'var(--cl-danger)', borderColor: 'var(--cl-danger)', color: '#fff' }}
-                onClick={async () => {
-                  const fn = confirmDialog.onConfirm;
-                  setConfirmDialog(null);
-                  await fn();
-                }}
-              >
-                {confirmDialog.confirmLabel}
-              </button>
-            </div>
-          </div>
-        </div>
-      )}
-
-      {/* New Note Modal */}
-      {showNoteModal && (
-        <div className="cl-modal-backdrop" onClick={() => setShowNoteModal(false)}>
-          <form
-            className="cl-modal"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateNote}
-          >
-            <h3>Create New Note</h3>
-            <input
-              className="cl-input"
-              autoFocus
-              placeholder="e.g. todo.md or meeting-notes"
-              value={newNoteName}
-              onChange={(e) => setNewNoteName(e.target.value)}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="cl-btn" onClick={() => setShowNoteModal(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="cl-btn cl-btn-primary">
-                Create Note
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Create Loom Workspace Modal */}
-      {showLoomModal && (
-        <div className="cl-modal-backdrop" onClick={() => setShowLoomModal(false)}>
-          <form
-            className="cl-modal"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateLoom}
-          >
-            <h3>Create a New Loom</h3>
-            <input
-              className="cl-input"
-              autoFocus
-              placeholder="Workspace name (e.g. Homelab, School)"
-              value={newLoomName}
-              onChange={(e) => setNewLoomName(e.target.value)}
-              required
-            />
-            <input
-              className="cl-input"
-              placeholder="Short description (optional)"
-              value={newLoomDesc}
-              onChange={(e) => setNewLoomDesc(e.target.value)}
-            />
-            <div style={{ display: 'flex', alignItems: 'center', gap: 10 }}>
-              <span style={{ fontSize: '0.84rem', color: 'var(--cl-text-muted)' }}>Color:</span>
-              <input
-                type="color"
-                value={newLoomColor}
-                onChange={(e) => setNewLoomColor(e.target.value)}
-              />
-            </div>
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="cl-btn" onClick={() => setShowLoomModal(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="cl-btn cl-btn-primary">
-                Create Loom
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* New Folder Modal */}
-      {showFolderModal && (
-        <div className="cl-modal-backdrop" onClick={() => setShowFolderModal(false)}>
-          <form
-            className="cl-modal"
-            onClick={(e) => e.stopPropagation()}
-            onSubmit={handleCreateFolder}
-          >
-            <h3>Create New Folder</h3>
-            <input
-              className="cl-input"
-              autoFocus
-              placeholder="e.g. Vacation Photos"
-              value={newFolderName}
-              onChange={(e) => setNewFolderName(e.target.value)}
-            />
-            <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-              <button type="button" className="cl-btn" onClick={() => setShowFolderModal(false)}>
-                Cancel
-              </button>
-              <button type="submit" className="cl-btn cl-btn-primary">
-                Create
-              </button>
-            </div>
-          </form>
-        </div>
-      )}
-
-      {/* Public Share Link Modal */}
-      {shareTarget && (
-        <div className="cl-modal-backdrop" onClick={() => setShareTarget(null)}>
-          <div className="cl-modal" onClick={(e) => e.stopPropagation()}>
-            <div className="cl-inspector-header">
-              <h3>Share "{shareTarget.name}"</h3>
-              <button className="cl-icon-btn" onClick={() => setShareTarget(null)}>
-                <X size={16} />
-              </button>
-            </div>
-
-            {createdShare ? (
-              <>
-                <div style={{ fontSize: '0.88rem', color: 'var(--cl-text-muted)' }}>
-                  Your public download link is ready!
-                  {createdShare.has_password && ' (Append ?password=... or share the password separately.)'}
-                </div>
-                <input
-                  className="cl-input"
-                  readOnly
-                  value={getFullShareUrl(createdShare.token)}
-                  onFocus={(e) => e.target.select()}
-                />
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8 }}>
-                  <button
-                    className="cl-btn cl-btn-primary"
-                    onClick={() => copyText(getFullShareUrl(createdShare.token), 'modal')}
-                  >
-                    <Copy size={15} /> {copiedToken === 'modal' ? 'Copied!' : 'Copy Link'}
-                  </button>
-                </div>
-              </>
-            ) : (
-              <form onSubmit={handleCreateShare} style={{ display: 'flex', flexDirection: 'column', gap: 12 }}>
-                <div>
-                  <div className="cl-section-title" style={{ marginTop: 0 }}>
-                    Password (Optional — leave blank for direct download)
-                  </div>
-                  <input
-                    className="cl-input"
-                    type="password"
-                    placeholder="No password"
-                    value={sharePassword}
-                    onChange={(e) => setSharePassword(e.target.value)}
-                  />
-                </div>
-
-                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 10 }}>
-                  <div>
-                    <div className="cl-section-title" style={{ marginTop: 0 }}>Max Downloads</div>
-                    <select
-                      className="cl-input"
-                      value={shareMaxDownloads}
-                      onChange={(e) => setShareMaxDownloads(e.target.value)}
-                    >
-                      <option value="">Unlimited</option>
-                      <option value="1">1x (Burn after download)</option>
-                      <option value="5">5 downloads</option>
-                      <option value="10">10 downloads</option>
-                    </select>
-                  </div>
-                  <div>
-                    <div className="cl-section-title" style={{ marginTop: 0 }}>Expires In</div>
-                    <select
-                      className="cl-input"
-                      value={shareExpiresHours}
-                      onChange={(e) => setShareExpiresHours(e.target.value)}
-                    >
-                      <option value="">Never</option>
-                      <option value="1">1 hour</option>
-                      <option value="24">24 hours</option>
-                      <option value="168">7 days</option>
-                    </select>
-                  </div>
-                </div>
-
-                <div style={{ display: 'flex', justifyContent: 'flex-end', gap: 8, marginTop: 4 }}>
-                  <button type="button" className="cl-btn" onClick={() => setShareTarget(null)}>
-                    Cancel
-                  </button>
-                  <button type="submit" className="cl-btn cl-btn-primary">
-                    <Link2 size={15} /> Create Link
-                  </button>
-                </div>
-              </form>
-            )}
-          </div>
-        </div>
-      )}
-
-      {/* Polished 2-Column Settings Modal */}
-      {showSettings && (
-        <div
-          className="cl-modal-backdrop"
-          onMouseDown={(e) => {
-            if (e.target === e.currentTarget) setShowSettings(false);
-          }}
-        >
-          <div className="cl-settings-modal" onClick={(e) => e.stopPropagation()}>
-            <aside className="cl-settings-nav">
-              <div style={{ fontWeight: 700, fontSize: '1rem', padding: '4px 10px 12px' }}>
-                Settings
-              </div>
-              <button
-                className={`cl-nav-item ${settingsTab === 'appearance' ? 'active' : ''}`}
-                onClick={() => setSettingsTab('appearance')}
-              >
-                <Palette size={16} /> Appearance
-              </button>
-              <button
-                className={`cl-nav-item ${settingsTab === 'sidebar' ? 'active' : ''}`}
-                onClick={() => setSettingsTab('sidebar')}
-              >
-                <PanelLeft size={16} /> Sidebar
-              </button>
-              <button
-                className={`cl-nav-item ${settingsTab === 'css' ? 'active' : ''}`}
-                onClick={() => setSettingsTab('css')}
-              >
-                <Code2 size={16} /> Custom CSS
-              </button>
-              {user.is_admin && (
-                <button
-                  className={`cl-nav-item ${settingsTab === 'users' ? 'active' : ''}`}
-                  onClick={() => setSettingsTab('users')}
-                >
-                  <Users size={16} /> Users
-                </button>
-              )}
-              <button
-                className={`cl-nav-item ${settingsTab === 'about' ? 'active' : ''}`}
-                onClick={() => setSettingsTab('about')}
-              >
-                <Info size={16} /> About
-              </button>
-            </aside>
-
-            <section className="cl-settings-body">
-              <div className="cl-inspector-header">
-                <h3 style={{ margin: 0, textTransform: 'capitalize' }}>
-                  {settingsTab === 'css' ? 'Custom CSS' : settingsTab}
-                </h3>
-                <button className="cl-icon-btn" onClick={() => setShowSettings(false)}>
-                  <X size={16} />
-                </button>
-              </div>
-
-              {settingsTab === 'appearance' && (
-                <>
-                  <div className="cl-settings-card">
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Theme Preset</div>
-                    <div className="cl-preset-row">
-                      {[
-                        { id: 'light', label: 'Daylight' },
-                        { id: 'cloud-pink', label: 'Rose Cloud' },
-                        { id: 'dark', label: 'Midnight' },
-                        { id: 'storm-grey', label: 'Overcast' },
-                        { id: 'oled-dark', label: 'Eclipse' },
-                      ].map((preset) => (
-                        <button
-                          key={preset.id}
-                          className={`cl-btn ${theme === preset.id ? 'cl-btn-primary' : ''}`}
-                          onClick={() => {
-                            setTheme(preset.id);
-                            setAccent('');
-                          }}
-                        >
-                          {preset.label}
-                        </button>
-                      ))}
-                    </div>
-                  </div>
-
-                  <div className="cl-settings-card">
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Accent Color</div>
-                    <div style={{ display: 'flex', alignItems: 'center', gap: 8, flexWrap: 'wrap' }}>
-                      {['#3b82f6', '#6366f1', '#ec4899', '#10b981', '#f59e0b', '#ef4444', '#a855f7'].map((swatch) => (
-                        <button
-                          key={swatch}
-                          type="button"
-                          title={swatch}
-                          onClick={() => setAccent(swatch)}
-                          style={{
-                            width: 26,
-                            height: 26,
-                            borderRadius: '50%',
-                            border: accent === swatch ? '2.5px solid var(--cl-text)' : '2px solid transparent',
-                            background: swatch,
-                            cursor: 'pointer',
-                          }}
-                        />
-                      ))}
-                      <button
-                        type="button"
-                        className="cl-color-picker-btn"
-                        title="Custom color picker"
-                        onClick={() => setShowColorPicker((v) => !v)}
-                      >
-                        <Pipette size={14} />
-                      </button>
-                      {accent && (
-                        <button className="cl-btn" style={{ padding: '4px 10px', fontSize: '0.78rem' }} onClick={() => setAccent('')}>
-                          Reset
-                        </button>
-                      )}
-                    </div>
-                    {showColorPicker && (
-                      <ColorPicker value={accent || '#3b82f6'} onChange={(hex) => setAccent(hex)} />
-                    )}
-                  </div>
-
-                  <div className="cl-settings-card" style={{ gap: 14 }}>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Backdrop Blur</div>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--cl-text-muted)' }}>
-                          Frosted glass effect on menus & modals
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className={`cl-switch ${blurEnabled ? 'on' : ''}`}
-                        onClick={() => setBlurEnabled((v) => !v)}
-                        aria-label="Toggle Backdrop Blur"
-                      >
-                        <span>I</span>
-                        <span>O</span>
-                        <span className="cl-switch-thumb" />
-                      </button>
-                    </div>
-
-                    <div style={{ height: 1, background: 'var(--cl-border)' }} />
-
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <div>
-                        <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Animations</div>
-                        <div style={{ fontSize: '0.78rem', color: 'var(--cl-text-muted)' }}>
-                          Smooth transitions, popovers & roll effects
-                        </div>
-                      </div>
-                      <button
-                        type="button"
-                        className={`cl-switch ${animationsEnabled ? 'on' : ''}`}
-                        onClick={() => setAnimationsEnabled((v) => !v)}
-                        aria-label="Toggle Animations"
-                      >
-                        <span>I</span>
-                        <span>O</span>
-                        <span className="cl-switch-thumb" />
-                      </button>
-                    </div>
-                  </div>
-
-                  {user.is_admin && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', marginTop: 'auto' }}>
-                      <span style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
-                        {themeSavedMsg || 'Applies across all devices'}
-                      </span>
-                      <div style={{ display: 'flex', gap: 8 }}>
-                        <button className="cl-btn" onClick={handleRevertTheme}>
-                          Revert
-                        </button>
-                        <button className="cl-btn cl-btn-primary" onClick={handleSaveThemeToServer}>
-                          Save
-                        </button>
-                      </div>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {settingsTab === 'sidebar' && (
-                <>
-                  <div className="cl-settings-card" style={{ gap: 10 }}>
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Visible Sections</div>
-                    {[
-                      { key: 'photos', label: 'Photos' },
-                      { key: 'videos', label: 'Videos' },
-                      { key: 'music', label: 'Music' },
-                      { key: 'docs', label: 'Documents' },
-                      { key: 'shared', label: 'Shared with me' },
-                      { key: 'looms', label: 'Looms (Workspaces)' },
-                    ].map((row) => (
-                      <div key={row.key} style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                        <span style={{ fontSize: '0.86rem' }}>{row.label}</span>
-                        <button
-                          type="button"
-                          className={`cl-switch ${sidebarConfig[row.key] ? 'on' : ''}`}
-                          onClick={() => updateSidebarConfig({ [row.key]: !sidebarConfig[row.key] })}
-                        >
-                          <span>I</span>
-                          <span>O</span>
-                          <span className="cl-switch-thumb" />
-                        </button>
-                      </div>
-                    ))}
-                  </div>
-
-                  <form className="cl-settings-card" onSubmit={handlePinFolder}>
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <Pin size={15} /> Pin / Mount Folder to Sidebar
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <input
-                        className="cl-input"
-                        placeholder="Folder path (e.g. ISOs)"
-                        value={pinFolder}
-                        onChange={(e) => setPinFolder(e.target.value)}
-                        required
-                      />
-                      <input
-                        className="cl-input"
-                        placeholder="Label (optional)"
-                        value={pinLabel}
-                        onChange={(e) => setPinLabel(e.target.value)}
-                      />
-                    </div>
-                    <button type="submit" className="cl-btn cl-btn-primary" style={{ alignSelf: 'flex-end' }}>
-                      Pin Folder
-                    </button>
-                    {sidebarConfig.pinned.length > 0 && (
-                      <div style={{ display: 'flex', flexDirection: 'column', gap: 6, marginTop: 4 }}>
-                        {sidebarConfig.pinned.map((p) => (
-                          <div key={p.folder} className="cl-user-row">
-                            <span>
-                              <strong>{p.label}</strong>{' '}
-                              <span style={{ color: 'var(--cl-text-muted)', fontSize: '0.78rem' }}>/{p.folder}</span>
-                            </span>
-                            <button
-                              type="button"
-                              className="cl-btn cl-btn-danger"
-                              style={{ padding: '4px 8px' }}
-                              onClick={() => handleUnpinFolder(p.folder)}
-                            >
-                              <Trash2 size={14} />
-                            </button>
-                          </div>
-                        ))}
-                      </div>
-                    )}
-                  </form>
-
-                  {looms.length > 0 && (
-                    <div className="cl-settings-card">
-                      <div style={{ fontWeight: 600, fontSize: '0.88rem' }}>Manage Looms</div>
-                      {looms.map((l) => (
-                        <div key={l.id} className="cl-user-row">
-                          <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                            <span style={{ width: 10, height: 10, borderRadius: '50%', background: l.color }} />
-                            <strong>{l.name}</strong>
-                          </div>
-                          <button
-                            type="button"
-                            className="cl-btn cl-btn-danger"
-                            style={{ padding: '4px 8px' }}
-                            onClick={() => handleDeleteLoom(l)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        </div>
-                      ))}
-                    </div>
-                  )}
-                </>
-              )}
-
-              {settingsTab === 'css' && (
-                <>
-                  <div className="cl-settings-card" style={{ flex: 1 }}>
-                    <div style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
-                      Override any <code>--cl-*</code> token or <code>.cl-*</code> class live.
-                    </div>
-                    <textarea
-                      className="cl-textarea"
-                      style={{ flex: 1, minHeight: 200 }}
-                      placeholder={`.cl-canvas {\n  border-radius: 24px;\n}`}
-                      value={customCss}
-                      onChange={(e) => setCustomCss(e.target.value)}
-                    />
-                  </div>
-
-                  {user.is_admin && (
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <span style={{ fontSize: '0.82rem', color: 'var(--cl-text-muted)' }}>
-                        {themeSavedMsg || 'Saved to database for everyone'}
-                      </span>
-                      <button className="cl-btn cl-btn-primary" onClick={handleSaveThemeToServer}>
-                        Save
-                      </button>
-                    </div>
-                  )}
-                </>
-              )}
-
-              {settingsTab === 'users' && user.is_admin && (
-                <>
-                  {usersError && <div className="cl-banner" style={{ marginBottom: 0 }}>{usersError}</div>}
-
-                  <form className="cl-settings-card" onSubmit={handleCreateUser}>
-                    <div style={{ fontWeight: 600, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
-                      <UserPlus size={15} /> Add User
-                    </div>
-                    <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
-                      <input
-                        className="cl-input"
-                        placeholder="Username"
-                        value={newUserName}
-                        onChange={(e) => setNewUserName(e.target.value)}
-                        required
-                      />
-                      <input
-                        className="cl-input"
-                        type="password"
-                        placeholder="Password"
-                        value={newUserPass}
-                        onChange={(e) => setNewUserPass(e.target.value)}
-                        required
-                      />
-                    </div>
-                    <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
-                      <label style={{ fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
-                        <input
-                          type="checkbox"
-                          checked={newUserAdmin}
-                          onChange={(e) => setNewUserAdmin(e.target.checked)}
-                        />
-                        Admin privileges
-                      </label>
-                      <button type="submit" className="cl-btn cl-btn-primary">
-                        Create User
-                      </button>
-                    </div>
-                  </form>
-
-                  <div style={{ display: 'flex', flexDirection: 'column', gap: 8 }}>
-                    {usersList.map((u) => (
-                      <div key={u.id} className="cl-user-row">
-                        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                          <strong>{u.username}</strong>
-                          {u.is_admin && <span className="cl-badge">Admin</span>}
-                        </div>
-                        {u.id !== user.id && (
-                          <button
-                            className="cl-btn cl-btn-danger"
-                            style={{ padding: '5px 8px' }}
-                            onClick={() => handleDeleteUser(u.id)}
-                          >
-                            <Trash2 size={14} />
-                          </button>
-                        )}
-                      </div>
-                    ))}
-                  </div>
-                </>
-              )}
-
-              {settingsTab === 'about' && (
-                <div className="cl-settings-card">
-                  <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.3.0</div>
-                  <div style={{ fontSize: '0.86rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
-                    Signed in as <strong style={{ color: 'var(--cl-text)' }}>{user.username}</strong>
-                    {user.is_admin ? ' (Admin)' : ''}.<br />
-                    Open-source self-hosted cloud storage — zero paywalls, zero bloat.
-                  </div>
-                </div>
-              )}
-            </section>
-          </div>
-        </div>
-      )}
+      <SettingsModal
+        showSettings={showSettings}
+        setShowSettings={setShowSettings}
+        settingsTab={settingsTab}
+        setSettingsTab={setSettingsTab}
+        user={user}
+        theme={theme}
+        setTheme={setTheme}
+        accent={accent}
+        setAccent={setAccent}
+        showColorPicker={showColorPicker}
+        setShowColorPicker={setShowColorPicker}
+        blurEnabled={blurEnabled}
+        setBlurEnabled={setBlurEnabled}
+        animationsEnabled={animationsEnabled}
+        setAnimationsEnabled={setAnimationsEnabled}
+        toastPosition={toastPosition}
+        setToastPosition={setToastPosition}
+        onTestToast={addToast}
+        themeSavedMsg={themeSavedMsg}
+        handleRevertTheme={handleRevertTheme}
+        handleSaveThemeToServer={handleSaveThemeToServer}
+        sidebarConfig={sidebarConfig}
+        updateSidebarConfig={updateSidebarConfig}
+        handlePinFolder={handlePinFolder}
+        pinFolder={pinFolder}
+        setPinFolder={setPinFolder}
+        pinLabel={pinLabel}
+        setPinLabel={setPinLabel}
+        handleUnpinFolder={handleUnpinFolder}
+        looms={looms}
+        handleDeleteLoom={handleDeleteLoom}
+        customCss={customCss}
+        setCustomCss={setCustomCss}
+        usersError={usersError}
+        handleCreateUser={handleCreateUser}
+        newUserName={newUserName}
+        setNewUserName={setNewUserName}
+        newUserPass={newUserPass}
+        setNewUserPass={setNewUserPass}
+        newUserAdmin={newUserAdmin}
+        setNewUserAdmin={setNewUserAdmin}
+        usersList={usersList}
+        handleDeleteUser={handleDeleteUser}
+      />
     </div>
   );
 }

@@ -35,6 +35,19 @@ def get_user_from_token(authorization: str | None) -> User | None:
             return None
         return db.query(User).filter(User.id == session.user_id).first()
 
+def require_user(
+        authorization: str | None = Header(default=None),
+        token: str | None = None,
+) -> User:
+
+    auth_header = authorization or (f"Bearer {token}" if token else None)
+
+    user = get_user_from_token(auth_header)
+
+    if not user:
+        raise HTTPException(status_code=401, detail="Not authenticated")
+
+    return user
 
 class AuthCredentials(BaseModel):
     username: str

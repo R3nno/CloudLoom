@@ -1,11 +1,11 @@
-const API_BASE = import.meta.env.DEV ? 'http://127.0.0.1:8000' : '';
+export const API_BASE = import.meta.env.DEV ? 'http://127.0.0.1:8000' : '';
 
 export async function fetchStorage(folder = '', recursive = false) {
   const params = new URLSearchParams();
   if (folder) params.set('folder', folder);
   if (recursive) params.set('recursive', 'true');
   const query = params.toString() ? `?${params}` : '';
-  const res = await fetch(`${API_BASE}/api/storage${query}`);
+  const res = await fetch(`${API_BASE}/api/storage${query}`, { headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to load files');
@@ -14,7 +14,7 @@ export async function fetchStorage(folder = '', recursive = false) {
 }
 
 export async function fetchStorageStats() {
-  const res = await fetch(`${API_BASE}/api/storage/stats`);
+  const res = await fetch(`${API_BASE}/api/storage/stats`, { headers: authHeaders() });
   if (!res.ok) return null;
   return res.json();
 }
@@ -22,7 +22,7 @@ export async function fetchStorageStats() {
 export async function createFolder(name, folder = '') {
   const params = new URLSearchParams({ name });
   if (folder) params.set('folder', folder);
-  const res = await fetch(`${API_BASE}/api/folder?${params}`, { method: 'POST' });
+  const res = await fetch(`${API_BASE}/api/folder?${params}`, { method: 'POST', headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to create folder');
@@ -30,27 +30,44 @@ export async function createFolder(name, folder = '') {
   return res.json();
 }
 
-export async function uploadFile(file, folder = '') {
+function xhrUpload(url, formData, headers = {}, onProgress = null) {
+  return new Promise((resolve, reject) => {
+    const xhr = new XMLHttpRequest();
+    xhr.open('POST', url);
+    Object.entries(headers).forEach(([k, v]) => xhr.setRequestHeader(k, v));
+    if (onProgress && xhr.upload) {
+      xhr.upload.onprogress = (e) => {
+        if (e.lengthComputable) onProgress(Math.round((e.loaded / e.total) * 100));
+      };
+    }
+    xhr.onload = () => {
+      try {
+        const data = xhr.responseText ? JSON.parse(xhr.responseText) : {};
+        if (xhr.status >= 200 && xhr.status < 300) resolve(data);
+        else reject(new Error(data.detail || 'Upload failed'));
+      } catch {
+        if (xhr.status >= 200 && xhr.status < 300) resolve({});
+        else reject(new Error('Upload failed'));
+      }
+    };
+    xhr.onerror = () => reject(new Error('Network error during upload'));
+    xhr.send(formData);
+  });
+}
+
+export async function uploadFile(file, folder = '', onProgress = null) {
   const formData = new FormData();
   formData.append('file', file, file.name);
   const url = folder
     ? `${API_BASE}/api/storage/upload?folder=${encodeURIComponent(folder)}`
     : `${API_BASE}/api/storage/upload`;
-  const res = await fetch(url, {
-    method: 'POST',
-    body: formData,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to upload file');
-  }
-  return res.json();
+  return xhrUpload(url, formData, authHeaders(), onProgress);
 }
 
 export async function deleteItem(name, folder = '') {
   const params = new URLSearchParams({ name });
   if (folder) params.set('folder', folder);
-  const res = await fetch(`${API_BASE}/api/storage?${params}`, { method: 'DELETE' });
+  const res = await fetch(`${API_BASE}/api/storage?${params}`, { method: 'DELETE', headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to delete item');
@@ -59,7 +76,7 @@ export async function deleteItem(name, folder = '') {
 }
 
 export async function fetchTrash() {
-  const res = await fetch(`${API_BASE}/api/trash`);
+  const res = await fetch(`${API_BASE}/api/trash`, { headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to load trash');
@@ -70,7 +87,7 @@ export async function fetchTrash() {
 export async function restoreFromTrash(name) {
   const res = await fetch(
     `${API_BASE}/api/trash/restore?name=${encodeURIComponent(name)}`,
-    { method: 'POST' },
+    { method: 'POST', headers: authHeaders() },
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -82,7 +99,7 @@ export async function restoreFromTrash(name) {
 export async function deleteFromTrash(name) {
   const res = await fetch(
     `${API_BASE}/api/trash?name=${encodeURIComponent(name)}`,
-    { method: 'DELETE' },
+    { method: 'DELETE', headers: authHeaders() },
   );
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
@@ -94,7 +111,7 @@ export async function deleteFromTrash(name) {
 export async function createShareLink({ filename, folder = '', password = '', maxDownloads = null, expiresHours = null }) {
   const res = await fetch(`${API_BASE}/api/shares`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({
       filename,
       folder,
@@ -111,7 +128,7 @@ export async function createShareLink({ filename, folder = '', password = '', ma
 }
 
 export async function fetchShares() {
-  const res = await fetch(`${API_BASE}/api/shares`);
+  const res = await fetch(`${API_BASE}/api/shares`, { headers: authHeaders() });
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to load share links');
@@ -176,7 +193,7 @@ export async function fetchCurrentUser() {
 export async function setupAdmin(username, password) {
   const res = await fetch(`${API_BASE}/api/auth/setup`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ username, password }),
   });
   if (!res.ok) {
@@ -189,7 +206,7 @@ export async function setupAdmin(username, password) {
 export async function loginUser(username, password) {
   const res = await fetch(`${API_BASE}/api/auth/login`, {
     method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
     body: JSON.stringify({ username, password }),
   });
   if (!res.ok) {
@@ -279,6 +296,19 @@ export async function createLoom(name, description = '', color = '#6366f1') {
   return res.json();
 }
 
+export async function updateLoom(loomId, name, description = '', color = '#6366f1') {
+  const res = await fetch(`${API_BASE}/api/looms/${loomId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name, description, color }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to update Loom');
+  }
+  return res.json();
+}
+
 export async function deleteLoom(loomId) {
   const res = await fetch(`${API_BASE}/api/looms/${loomId}`, {
     method: 'DELETE',
@@ -302,24 +332,18 @@ export async function fetchLoomFiles(loomName) {
   return res.json();
 }
 
-export async function uploadLoomFile(loomName, file) {
+export async function uploadLoomFile(loomName, file, onProgress = null) {
   const formData = new FormData();
   formData.append('file', file);
-  const res = await fetch(`${API_BASE}/api/looms/${encodeURIComponent(loomName)}/upload`, {
-    method: 'POST',
-    headers: authHeaders(),
-    body: formData,
-  });
-  if (!res.ok) {
-    const err = await res.json().catch(() => ({}));
-    throw new Error(err.detail || 'Failed to upload to Loom');
-  }
-  return res.json();
+  const url = `${API_BASE}/api/looms/${encodeURIComponent(loomName)}/upload`;
+  return xhrUpload(url, formData, authHeaders(), onProgress);
 }
 
 export function getDownloadUrl(filename, folder = '') {
   const params = new URLSearchParams({ filename });
   if (folder) params.set('folder', folder);
+  const token = localStorage.getItem('cl-token');
+  if (token) params.set('token', token);
   return `${API_BASE}/api/storage/download?${params}`;
 }
 
@@ -376,6 +400,19 @@ export async function moveItem(name, fromFolder = '', toFolder = '') {
   if (!res.ok) {
     const err = await res.json().catch(() => ({}));
     throw new Error(err.detail || 'Failed to move item');
+  }
+  return res.json();
+}
+
+export async function copyItem(name, fromFolder = '', toFolder = '') {
+  const res = await fetch(`${API_BASE}/api/storage/copy`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ name, from_folder: fromFolder, to_folder: toFolder }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to copy item');
   }
   return res.json();
 }
