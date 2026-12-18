@@ -339,20 +339,21 @@ export async function uploadLoomFile(loomName, file, onProgress = null) {
   return xhrUpload(url, formData, authHeaders(), onProgress);
 }
 
-export function getDownloadUrl(filename, folder = '') {
+export function getDownloadUrl(filename, folder = '', preview = false) {
   const params = new URLSearchParams({ filename });
   if (folder) params.set('folder', folder);
+  if (preview) params.set('preview', '1');
   const token = localStorage.getItem('cl-token');
   if (token) params.set('token', token);
   return `${API_BASE}/api/storage/download?${params}`;
 }
 
 export function isImageFile(filename) {
-  return /\.(png|jpe?g|gif|webp|svg|bmp)$/i.test(filename);
+  return /\.(png|jpe?g|gif|webp|svg|bmp|heic|heif)$/i.test(filename);
 }
 
 export function isVideoFile(filename) {
-  return /\.(mp4|webm|mov|ogg)$/i.test(filename);
+  return /\.(mp4|webm|mov|ogg|mkv)$/i.test(filename);
 }
 
 export function isAudioFile(filename) {
@@ -435,4 +436,30 @@ export function formatBytes(bytes) {
   const units = ['B', 'KB', 'MB', 'GB', 'TB'];
   const i = Math.floor(Math.log(bytes) / Math.log(1024));
   return `${(bytes / Math.pow(1024, i)).toFixed(i === 0 ? 0 : 1)} ${units[i]}`;
+}
+
+export async function changePassword(currentPassword, newPassword) {
+  const res = await fetch(`${API_BASE}/api/auth/change-password`, {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ current_password: currentPassword, new_password: newPassword }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to change password');
+  }
+  return res.json();
+}
+
+export async function updateUser(userId, { quota_gb = 0, is_admin = false, new_password = '' }) {
+  const res = await fetch(`${API_BASE}/api/auth/users/${userId}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json', ...authHeaders() },
+    body: JSON.stringify({ quota_gb: Number(quota_gb) || 0, is_admin, new_password }),
+  });
+  if (!res.ok) {
+    const err = await res.json().catch(() => ({}));
+    throw new Error(err.detail || 'Failed to update user');
+  }
+  return res.json();
 }

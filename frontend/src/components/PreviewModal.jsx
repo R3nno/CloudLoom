@@ -123,7 +123,7 @@ export default function PreviewModal({
 
             <div className="cl-preview-stage">
               {isImageFile(previewFile.name) ? (
-                <img src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} alt={previewFile.name} />
+                <img src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder, true)} alt={previewFile.name} />
               ) : isPdfFile(previewFile.name) ? (
                 <iframe src={getDownloadUrl(previewFile.name, previewFile.folder ?? effectiveFolder)} title={previewFile.name} />
               ) : isTextFile(previewFile.name) ? (

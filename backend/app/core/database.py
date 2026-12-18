@@ -32,3 +32,13 @@ def init_db():
     """Create all database tables if they don't exist yet."""
     from app.core import models  # noqa: F401 - ensures models are registered
     Base.metadata.create_all(bind=engine)
+
+    from sqlalchemy import text
+    with engine.connect() as conn:
+        try:
+            conn.execute(text("ALTER TABLE users ADD COLUMN quota_gb INTEGER DEFAULT 0"))
+            conn.commit()
+        except Exception:
+            pass
+
+        

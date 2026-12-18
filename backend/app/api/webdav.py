@@ -33,6 +33,7 @@ def create_webdav_app():
         "port": 8000,
         "mount_path": "/webdav",
         "provider_mapping": {"/": str(STORAGE_DIR)},
+        "dir_browser": {"enable": False},
         "http_authenticator": {
             "domain_controller": ItemAuthController,
             "accept_basic": True,

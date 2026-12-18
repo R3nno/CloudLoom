@@ -3,13 +3,18 @@
 #############################################################
 
 import shutil
-from fastapi.responses import FileResponse
+import io
+from pathlib import Path
+from PIL import Image
+from pillow_heif import register_heif_opener
+from fastapi.responses import FileResponse, Response
 from fastapi.middleware.cors import CORSMiddleware
 from fastapi import FastAPI, Depends, HTTPException, UploadFile
 from pydantic import BaseModel
-from app.core.config import APP_NAME, APP_VERSION, STORAGE_DIR
+from app.core.config import APP_NAME, APP_VERSION, PROJECT_ROOT, STORAGE_DIR
 from app.core.database import SessionLocal, init_db
-from app.core.models import TrashItem
+from app.core.models import TrashItem, User
+register_heif_opener()
 from app.api.shares import router as shares_router
 from app.api.auth import require_user, router as auth_router
 from app.api.settings import router as settings_router
@@ -23,6 +28,14 @@ app.include_router(shares_router)
 app.include_router(auth_router)
 app.include_router(settings_router)
 app.include_router(looms_router)
+
+
+def _user_root(user: User, folder: str = "") -> Path:
+    if folder.startswith(".looms"):
+        return STORAGE_DIR / folder
+    root = STORAGE_DIR / "users" / user.username
+    root.mkdir(parents=True, exist_ok=True)
+    return root / folder if folder else root
 
 ####################################################################################
 # Allows the React frontend (port 5173) to talk to this Python backend (port 8000) #
@@ -45,25 +58,26 @@ def health_check():
 ###############################################################
 
 @app.get("/api/storage", dependencies=[Depends(require_user)])
-def storage_check(folder: str = "", recursive: bool = False):
+def storage_check(folder: str = "", recursive: bool = False, user: User = Depends(require_user)):
     storage = []
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
 
-    target_dir = STORAGE_DIR / folder
+    base_root = STORAGE_DIR if folder.startswith(".looms") else _user_root(user)
+    target_dir = _user_root(user, folder)
 
     if not target_dir.exists() or not target_dir.is_dir():
         raise HTTPException(status_code=404, detail="Folder not found")
 
     entries = target_dir.rglob("*") if recursive else target_dir.iterdir()
     for item in entries:
-        rel_parts = item.relative_to(STORAGE_DIR).parts
-        if any (p.startswith(".") for p in rel_parts):
+        rel_parts = item.relative_to(base_root).parts
+        if any(p.startswith(".") for p in rel_parts):
             continue
         if recursive and item.is_dir():
             continue
 
-        rel_folder = str(item.parent.relative_to(STORAGE_DIR)).replace("\\", "/")
+        rel_folder = str(item.parent.relative_to(base_root)).replace("\\", "/")
 
         storage.append({
             "name": item.name,
@@ -79,12 +93,12 @@ def storage_check(folder: str = "", recursive: bool = False):
 # Writes to the STORAGE_DIR and makes the website crash (if something goes wrong) with a clean 400 error #
 ##########################################################################################################
 
-@app.post("/api/folder", dependencies=[Depends(require_user)])
-def create_folder(name: str, folder: str = ""):
+@app.post("/api/folder")
+def create_folder(name: str, folder: str = "", user: User = Depends(require_user)):
     if "/" in name or "\\" in name or ".." in name or ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid name")
 
-    base_dir = STORAGE_DIR / folder if folder else STORAGE_DIR
+    base_dir = _user_root(user, folder)
     new_folder = base_dir / name
 
     if new_folder.exists():
@@ -98,12 +112,18 @@ def create_folder(name: str, folder: str = ""):
 # Uploads a file/folder to the Application #
 ############################################
 
-@app.post("/api/storage/upload", dependencies=[Depends(require_user)])
-def upload_file(file: UploadFile, folder: str = ""):
+@app.post("/api/storage/upload")
+def upload_file(file: UploadFile, folder: str = "", user: User = Depends(require_user)):
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
-    
-    save_path = STORAGE_DIR / folder / file.filename
+
+    if user.quota_gb and user.quota_gb > 0:
+        user_dir = _user_root(user)
+        used = sum(f.stat().st_size for f in user_dir.rglob("*") if f.is_file())
+        if used >= user.quota_gb * (1024 ** 3):
+            raise HTTPException(status_code=413, detail="Storage quota exceeded")
+
+    save_path = _user_root(user, folder) / file.filename
     save_path.parent.mkdir(parents=True, exist_ok=True)
 
     with open(save_path, "wb") as destination:
@@ -112,14 +132,20 @@ def upload_file(file: UploadFile, folder: str = ""):
     return {"uploaded": file.filename, "folder": folder or "/", "status": "ok"}
 
 # Downloads a file inside the Application
-@app.get("/api/storage/download", dependencies=[Depends(require_user)])
-def download_file(filename: str, folder: str = ""):
+@app.get("/api/storage/download")
+def download_file(filename: str, preview: bool = False, folder: str = "", user: User = Depends(require_user)):
     if ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
-    file_path = STORAGE_DIR / folder / filename
+    file_path = _user_root(user, folder) / filename
 
     if not file_path.exists() or not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
+
+    if preview and file_path.suffix.lower() in (".heic", ".heif"):
+        buf = io.BytesIO()
+        with Image.open(file_path) as img:
+            img.convert("RGB").save(buf, format="JPEG", quality=85)
+        return Response(content=buf.getvalue(), media_type="image/jpeg")
 
     return FileResponse(path=file_path, filename=filename)
 
@@ -130,11 +156,11 @@ def download_file(filename: str, folder: str = ""):
 TRASH_DIR = STORAGE_DIR / ".trash"
 TRASH_DIR.mkdir(exist_ok=True)
 
-@app.delete("/api/storage", dependencies=[Depends(require_user)])
-def delete_file(name: str, folder: str = ""):
+@app.delete("/api/storage")
+def delete_file(name: str, folder: str = "", user: User = Depends(require_user)):
     if "/" in name or "\\" in name or ".." in name or ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid name")
-    target = STORAGE_DIR / folder / name
+    target = _user_root(user, folder) / name
 
     if not target.exists():
         raise HTTPException(status_code=404, detail="Item not found")
@@ -249,23 +275,35 @@ def empty_trash(name: str):
 
     return{"deleted_forever": name, "status": "ok"}
 
-@app.get("/api/storage/stats", dependencies=[Depends(require_user)])
-def storage_stats():
-    total, used, free = shutil.disk_usage(STORAGE_DIR)
-    percent = round((used / total) * 100, 1) if total else 0
+@app.get("/api/storage/stats")
+def storage_stats(user: User = Depends(require_user)):
+    if user.quota_gb and user.quota_gb > 0:
+        used = sum(f.stat().st_size for f in _user_root(user).rglob("*") if f.is_file())
+        total = user.quota_gb * (1024 ** 3)
+        free = max(0, total - used)
+
+        return {
+            "total_bytes": total,
+            "used_bytes": used,
+            "free_bytes": free,
+            "percent_used": round((used / total) * 100, 1) if total else 0,
+        }
+
+    usage = shutil.disk_usage(STORAGE_DIR)
     return {
-        "total_bytes": total,
-        "used_bytes": used,
-        "free_bytes": free,
-        "percent_used": percent,
+        "total_bytes": usage.total,
+        "used_bytes": usage.used,
+        "free_bytes": usage.free,
+        "percent_used": round((usage.used / usage.total) * 100, 1),
     }
 
-@app.get("/api/storage/content", dependencies=[Depends(require_user)])
-def read_file_content(filename: str, folder: str = ""):
+
+@app.get("/api/storage/content")
+def read_file_content(filename: str, folder: str = "", user: User = Depends(require_user)):
     if "/" in filename or "\\" in filename or ".." in filename or ".." in folder:
         raise HTTPException(status_code=400, detail="Invalid path")
     
-    file_path = STORAGE_DIR / folder / filename
+    file_path = _user_root(user, folder) / filename
     
     if not file_path.exists() or not file_path.is_file():
         raise HTTPException(status_code=404, detail="File not found")
@@ -277,12 +315,12 @@ class SaveContentRequest(BaseModel):
     content: str
     folder: str = ""
 
-@app.put("/api/storage/content", dependencies=[Depends(require_user)])
-def save_file_content(body: SaveContentRequest):
+@app.put("/api/storage/content")
+def save_file_content(body: SaveContentRequest, user: User = Depends(require_user)):
     if "/" in body.filename or "\\" in body.filename or ".." in body.filename or ".." in body.folder:
         raise HTTPException(status_code=400, detail="Invalid path")
     
-    file_path = STORAGE_DIR / body.folder / body.filename
+    file_path = _user_root(user, body.folder) / body.filename
     file_path.write_text(body.content, encoding="utf-8")
 
     return {"saved": body.filename, "status": "ok"}
@@ -292,13 +330,13 @@ class MoveItemRequest(BaseModel):
     from_folder: str = ""
     to_folder: str = ""
 
-@app.post("/api/storage/move", dependencies=[Depends(require_user)])
-def move_item(body: MoveItemRequest):
+@app.post("/api/storage/move")
+def move_item(body: MoveItemRequest, user: User = Depends(require_user)):
     if "/" in body.name or "\\" in body.name or ".." in body.name or ".." in body.from_folder or ".." in body.to_folder:
         raise HTTPException(status_code=400, detail="Invalid path")
 
-    src = STORAGE_DIR / body.from_folder / body.name
-    dst = STORAGE_DIR / body.to_folder / body.name
+    src = _user_root(user, body.from_folder) / body.name
+    dst = _user_root(user, body.to_folder) / body.name
 
     if not src.exists():
         raise HTTPException(status_code=404, detail="Item not found")
@@ -312,8 +350,8 @@ class RenameItemRequest(BaseModel):
     new_name: str
     folder: str = ""
 
-@app.post("/api/storage/rename", dependencies=[Depends(require_user)])
-def rename_item(body: RenameItemRequest):
+@app.post("/api/storage/rename")
+def rename_item(body: RenameItemRequest, user: User = Depends(require_user)):
     for bad in (body.old_name, body.new_name):
         if "/" in bad or "\\" in bad or ".." in bad:
             raise HTTPException(status_code=400, detail="Invalid name")
@@ -321,8 +359,8 @@ def rename_item(body: RenameItemRequest):
     if ".." in body.folder:
         raise HTTPException(status_code=400, detail="Invalid folder")
 
-    old_path = STORAGE_DIR / body.folder / body.old_name
-    new_path = STORAGE_DIR / body.folder / body.new_name
+    old_path = _user_root(user, body.folder) / body.old_name
+    new_path = _user_root(user, body.folder) / body.new_name
 
     if not old_path.exists():
         raise HTTPException(status_code=404, detail="Item not found")
@@ -337,13 +375,13 @@ class CopyItemRequest(BaseModel):
     from_folder: str = ""
     to_folder: str = ""
 
-@app.post("/api/storage/copy", dependencies=[Depends(require_user)])
-def copy_item(body: CopyItemRequest):
+@app.post("/api/storage/copy")
+def copy_item(body: CopyItemRequest, user: User = Depends(require_user)):
     if ".." in body.name or ".." in body.from_folder or ".." in body.to_folder:
         raise HTTPException(status_code=400, detail="Invalid path")
 
-    src_dir = STORAGE_DIR / body.from_folder if body.from_folder else STORAGE_DIR
-    dst_dir = STORAGE_DIR / body.to_folder if body.to_folder else STORAGE_DIR
+    src_dir = _user_root(user, body.from_folder)
+    dst_dir = _user_root(user, body.to_folder)
 
     source = src_dir / body.name
     dest = dst_dir / body.name

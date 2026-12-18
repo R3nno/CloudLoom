@@ -1639,3 +1639,108 @@ body {
   animation: none;
   transform: scaleX(1);
 }
+
+/* Smooth theme color cross-fade when switching presets */
+body,
+.cl-topbar,
+.cl-sidebar,
+.cl-canvas,
+.cl-inspector,
+.cl-card,
+.cl-modal,
+.cl-settings-modal,
+.cl-settings-card,
+.cl-storage-card,
+.cl-context-menu {
+  transition:
+    background-color 0.35s ease,
+    border-color 0.35s ease,
+    color 0.25s ease;
+}
+
+/* Hide ugly native number input arrows */
+input[type="number"]::-webkit-inner-spin-button,
+input[type="number"]::-webkit-outer-spin-button {
+  -webkit-appearance: none;
+  margin: 0;
+}
+input[type="number"] {
+  -moz-appearance: textfield;
+}
+
+/* Mobile / Phone Responsive Sidebar Drawer & Topbar (<= 768px) */
+.cl-mobile-menu-btn {
+  display: none;
+}
+
+.cl-mobile-backdrop {
+  display: none;
+}
+
+@media (max-width: 768px) {
+  .cl-mobile-menu-btn {
+    display: inline-flex;
+  }
+
+  .cl-topbar {
+    padding: 0 10px;
+    gap: 8px;
+  }
+
+  .cl-brand-text {
+    display: none;
+  }
+
+  .cl-search {
+    min-width: 0;
+    flex: 1;
+  }
+
+  .cl-sidebar {
+    position: fixed;
+    top: 58px;
+    left: 0;
+    bottom: 0;
+    width: 264px;
+    z-index: 82;
+    background: var(--cl-bg);
+    border-right: 1px solid var(--cl-border);
+    box-shadow: 12px 0 36px rgba(0, 0, 0, 0.5);
+    transform: translateX(-105%);
+    transition: transform 0.25s cubic-bezier(0.22, 1, 0.36, 1);
+  }
+
+  .cl-sidebar.mobile-open {
+    transform: translateX(0);
+  }
+
+  .cl-mobile-backdrop {
+    display: block;
+    position: fixed;
+    inset: 0;
+    top: 58px;
+    z-index: 80;
+    background: rgba(0, 0, 0, 0.5);
+    backdrop-filter: blur(4px);
+  }
+
+  .cl-canvas {
+    margin: 0 6px 6px;
+    border-radius: 16px;
+  }
+
+  .cl-toolbar {
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 10px 12px;
+  }
+
+  .cl-grid {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 10px;
+  }
+
+  .cl-toast {
+    width: min(320px, calc(100vw - 32px));
+  }
+}

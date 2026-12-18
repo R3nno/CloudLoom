@@ -11,7 +11,7 @@ class User(Base):
     """CloudLoom user account."""
 
     __tablename__ = "users"
-
+    quota_gb: Mapped[int] = mapped_column(Integer, default=0)
     id: Mapped[int] = mapped_column(Integer, primary_key=True, index=True)
     username: Mapped[str] = mapped_column(String, unique=True, index=True)
     password_hash: Mapped[str] = mapped_column(String)

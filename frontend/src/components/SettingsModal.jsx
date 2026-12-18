@@ -1,17 +1,20 @@
-import React from 'react';
+import React, { useState } from 'react';
 import {
   Code2,
   Info,
+  Lock,
   Palette,
   PanelLeft,
   Pin,
   Pipette,
+  Settings,
   Trash2,
   UserPlus,
   Users,
   X,
 } from 'lucide-react';
 import ColorPicker from './ColorPicker.jsx';
+import { changePassword, updateUser } from '../api';
 
 export default function SettingsModal({
   showSettings,
@@ -58,6 +61,46 @@ export default function SettingsModal({
   usersList,
   handleDeleteUser,
 }) {
+  const [curPass, setCurPass] = useState('');
+  const [newPass, setNewPass] = useState('');
+  const [passMsg, setPassMsg] = useState('');
+  const [passErr, setPassErr] = useState('');
+  const [editingUser, setEditingUser] = useState(null); // { id, username, is_admin, quota_gb, new_password }
+  const [userSaveErr, setUserSaveErr] = useState('');
+
+  async function handleSaveUserProps(e) {
+    e.preventDefault();
+    if (!editingUser) return;
+    setUserSaveErr('');
+    try {
+      await updateUser(editingUser.id, {
+        quota_gb: Number(editingUser.quota_gb) || 0,
+        is_admin: !!editingUser.is_admin,
+        new_password: editingUser.new_password || '',
+      });
+      if (onTestToast) onTestToast(`Updated ${editingUser.username}!`);
+      setEditingUser(null);
+      window.dispatchEvent(new Event('cl-refresh-users'));
+    } catch (err) {
+      setUserSaveErr(err.message);
+    }
+  }
+
+  async function handlePassSubmit(e) {
+    e.preventDefault();
+    setPassErr('');
+    setPassMsg('');
+    try {
+      await changePassword(curPass, newPass);
+      setCurPass('');
+      setNewPass('');
+      setPassMsg('Password updated!');
+      if (onTestToast) onTestToast('Password updated!');
+    } catch (err) {
+      setPassErr(err.message);
+    }
+  }
+
   if (!showSettings) return null;
 
   return (
@@ -481,31 +524,150 @@ export default function SettingsModal({
                     <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
                       <strong>{u.username}</strong>
                       {u.is_admin && <span className="cl-badge">Admin</span>}
+                      <span style={{ fontSize: '0.76rem', color: 'var(--cl-text-muted)' }}>
+                        {u.quota_gb ? `${u.quota_gb} GB` : 'Unlimited'}
+                      </span>
                     </div>
-                    {u.id !== user.id && (
+                    <div style={{ display: 'flex', alignItems: 'center', gap: 6 }}>
                       <button
-                        className="cl-btn cl-btn-danger"
-                        style={{ padding: '5px 8px' }}
-                        onClick={() => handleDeleteUser(u.id)}
+                        type="button"
+                        className="cl-btn"
+                        style={{ padding: '5px 8px', fontSize: '0.78rem' }}
+                        title="User properties & quota"
+                        onClick={() => {
+                          setUserSaveErr('');
+                          setEditingUser({
+                            id: u.id,
+                            username: u.username,
+                            is_admin: !!u.is_admin,
+                            quota_gb: u.quota_gb || 0,
+                            new_password: '',
+                          });
+                        }}
                       >
-                        <Trash2 size={14} />
+                        <Settings size={14} /> Properties
                       </button>
-                    )}
+                      {u.id !== user.id && (
+                        <button
+                          className="cl-btn cl-btn-danger"
+                          style={{ padding: '5px 8px' }}
+                          onClick={() => handleDeleteUser(u.id)}
+                        >
+                          <Trash2 size={14} />
+                        </button>
+                      )}
+                    </div>
                   </div>
                 ))}
               </div>
+
+              {editingUser && (
+                <form className="cl-settings-card" onSubmit={handleSaveUserProps} style={{ gap: 10 }}>
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    <strong style={{ fontSize: '0.9rem' }}>Properties — {editingUser.username}</strong>
+                    <button type="button" className="cl-icon-btn" onClick={() => setEditingUser(null)}>
+                      <X size={14} />
+                    </button>
+                  </div>
+                  {userSaveErr && <div className="cl-banner" style={{ marginBottom: 0 }}>{userSaveErr}</div>}
+                  <div style={{ display: 'flex', flexDirection: 'column', gap: 6 }}>
+                    <span style={{ fontSize: '0.8rem', color: 'var(--cl-text-muted)' }}>
+                      Storage Quota (GB — 0 = Unlimited)
+                    </span>
+                    <div style={{ display: 'flex', gap: 6, flexWrap: 'wrap' }}>
+                      {[0, 50, 100, 300, 500].map((gb) => (
+                        <button
+                          key={gb}
+                          type="button"
+                          className={`cl-btn ${Number(editingUser.quota_gb) === gb ? 'cl-btn-primary' : ''}`}
+                          style={{ padding: '4px 9px', fontSize: '0.76rem' }}
+                          onClick={() => setEditingUser((u) => ({ ...u, quota_gb: gb }))}
+                        >
+                          {gb === 0 ? 'Unlimited' : `${gb} GB`}
+                        </button>
+                      ))}
+                      <div style={{ display: 'inline-flex', alignItems: 'center', gap: 4 }}>
+                        <input
+                          className="cl-input"
+                          type="number"
+                          min={0}
+                          placeholder="Custom"
+                          style={{ width: 68, padding: '4px 8px', fontSize: '0.78rem', textAlign: 'center', fontFamily: 'inherit' }}
+                          value={editingUser.quota_gb}
+                          onChange={(e) => setEditingUser((u) => ({ ...u, quota_gb: e.target.value }))}
+                        />
+                        <span style={{ fontSize: '0.76rem', color: 'var(--cl-text-muted)' }}>GB</span>
+                      </div>
+                    </div>
+                  </div>
+                  <input
+                    className="cl-input"
+                    type="password"
+                    placeholder="Reset password (leave blank to keep current)"
+                    value={editingUser.new_password}
+                    onChange={(e) => setEditingUser((u) => ({ ...u, new_password: e.target.value }))}
+                  />
+                  <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between' }}>
+                    {editingUser.id !== user.id ? (
+                      <label style={{ fontSize: '0.84rem', display: 'flex', alignItems: 'center', gap: 6, cursor: 'pointer' }}>
+                        <input
+                          type="checkbox"
+                          checked={editingUser.is_admin}
+                          onChange={(e) => setEditingUser((u) => ({ ...u, is_admin: e.target.checked }))}
+                        />
+                        Admin privileges
+                      </label>
+                    ) : <span />}
+                    <div style={{ display: 'flex', gap: 8 }}>
+                      <button type="button" className="cl-btn" onClick={() => setEditingUser(null)}>Cancel</button>
+                      <button type="submit" className="cl-btn cl-btn-primary">Save</button>
+                    </div>
+                  </div>
+                </form>
+              )}
             </>
           )}
 
           {settingsTab === 'about' && (
-            <div className="cl-settings-card">
-              <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.5.0</div>
-              <div style={{ fontSize: '0.86rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
-                Signed in as <strong style={{ color: 'var(--cl-text)' }}>{user.username}</strong>
-                {user.is_admin ? ' (Admin)' : ''}.<br />
-                Open-source self-hosted cloud storage — zero paywalls, zero bloat.
+            <>
+              <div className="cl-settings-card">
+                <div style={{ fontWeight: 700, fontSize: '1rem' }}>CloudLoom v0.6.0</div>
+                <div style={{ fontSize: '0.86rem', color: 'var(--cl-text-muted)', lineHeight: 1.6 }}>
+                  Signed in as <strong style={{ color: 'var(--cl-text)' }}>{user.username}</strong>
+                  {user.is_admin ? ' (Admin)' : ''}.<br />
+                  Open-source self-hosted cloud storage — zero paywalls, zero bloat.
+                </div>
               </div>
-            </div>
+
+              <form className="cl-settings-card" onSubmit={handlePassSubmit}>
+                <div style={{ fontWeight: 600, fontSize: '0.88rem', display: 'flex', alignItems: 'center', gap: 6 }}>
+                  <Lock size={15} /> Change Password
+                </div>
+                {passErr && <div className="cl-banner" style={{ marginBottom: 0 }}>{passErr}</div>}
+                {passMsg && <div style={{ fontSize: '0.82rem', color: '#22c55e' }}>{passMsg}</div>}
+                <div style={{ display: 'grid', gridTemplateColumns: '1fr 1fr', gap: 8 }}>
+                  <input
+                    className="cl-input"
+                    type="password"
+                    placeholder="Current password"
+                    value={curPass}
+                    onChange={(e) => setCurPass(e.target.value)}
+                    required
+                  />
+                  <input
+                    className="cl-input"
+                    type="password"
+                    placeholder="New password (6+ chars)"
+                    value={newPass}
+                    onChange={(e) => setNewPass(e.target.value)}
+                    required
+                  />
+                </div>
+                <button type="submit" className="cl-btn cl-btn-primary" style={{ alignSelf: 'flex-end' }}>
+                  Update Password
+                </button>
+              </form>
+            </>
           )}
         </section>
       </div>

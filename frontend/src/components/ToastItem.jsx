@@ -31,7 +31,7 @@ export default function ToastItem({ toast, onDismiss }) {
       title="Click to dismiss"
     >
       <div style={{ display: 'flex', alignItems: 'center', gap: 9, minWidth: 0 }}>
-        <Check size={15} style={{ color: 'var(--cl-accent)', flexShrink: 0 }} />
+        <Check size={15} style={{ color: '#22c55e', flexShrink: 0 }} />
         <span style={{ overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap' }}>
           {toast.message}
         </span>

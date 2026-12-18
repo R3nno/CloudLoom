@@ -32,6 +32,7 @@ import {
   Lock,
   LogOut,
   Maximize2,
+  Menu,
   Music,
   Palette,
   PanelLeft,
@@ -119,6 +120,7 @@ export default function App() {
   const [showLoomModal, setShowLoomModal] = useState(false);
   const [editingLoom, setEditingLoom] = useState(null); // { id, name, description, color }
   const [syncLoom, setSyncLoom] = useState(null);
+  const [mobileSidebarOpen, setMobileSidebarOpen] = useState(false);
   const [showLoomColorPicker, setShowLoomColorPicker] = useState(false);
   const [activeMedia, setActiveMedia] = useState(null); // { file, folder, type: 'video'|'audio', mode: 'preview'|'pip' }
   const [toasts, setToasts] = useState([]);
@@ -517,6 +519,14 @@ export default function App() {
     }
   }
 
+  useEffect(() => {
+    function onRefreshUsers() {
+      if (user?.is_admin) loadUsers();
+    }
+    window.addEventListener('cl-refresh-users', onRefreshUsers);
+    return () => window.removeEventListener('cl-refresh-users', onRefreshUsers);
+  }, [user]);
+
   async function handleCreateUser(e) {
     e.preventDefault();
     if (!newUserName.trim() || !newUserPass) return;
@@ -667,6 +677,7 @@ export default function App() {
   useEffect(() => {
     setSelected(null);
     setSelectedItems([]);
+    setMobileSidebarOpen(false);
   }, [currentFolder, category, activeLoom]);
 
   // Global recursive search across all folders whenever user types in search bar
@@ -695,6 +706,7 @@ export default function App() {
   useEffect(() => {
     setSelected(null);
     setSelectedItems([]);
+    setMobileSidebarOpen(false);
   }, [currentFolder, category, activeLoom]);
 
   // Global recursive search across all folders whenever user types in search bar
@@ -1510,9 +1522,17 @@ export default function App() {
     >
       {/* Global Topbar */}
       <header className="cl-topbar">
+        <button
+          type="button"
+          className="cl-icon-btn cl-mobile-menu-btn"
+          aria-label="Toggle menu"
+          onClick={() => setMobileSidebarOpen((v) => !v)}
+        >
+          <Menu size={20} />
+        </button>
         <div className="cl-brand">
           <img src="/logo.png" alt="CloudLoom" style={{ width: 32, height: 32, borderRadius: 8 }} />
-          <span>CloudLoom</span>
+          <span className="cl-brand-text">CloudLoom</span>
         </div>
 
         <div className="cl-dropdown" onClick={(e) => e.stopPropagation()}>
@@ -1682,9 +1702,12 @@ export default function App() {
 
       {/* Main 3-Column Body */}
       <div className="cl-body">
+        {mobileSidebarOpen && (
+          <div className="cl-mobile-backdrop" onClick={() => setMobileSidebarOpen(false)} />
+        )}
         {/* Sidebar with iOS Files-style inline Edit Mode + Drag-to-Pin + Right-Click */}
         <aside
-          className="cl-sidebar"
+          className={`cl-sidebar ${mobileSidebarOpen ? 'mobile-open' : ''}`}
           onContextMenu={(e) => {
             e.preventDefault();
             openSidebarMenu({
@@ -2681,7 +2704,7 @@ export default function App() {
                           </div>
                           <div className="cl-file-preview">
                             {isImageFile(file.name) && category !== 'trash' ? (
-                              <img src={getDownloadUrl(file.name, file.folder ?? effectiveFolder)} alt={file.name} loading="lazy" />
+                              <img src={getDownloadUrl(file.name, file.folder ?? effectiveFolder, true)} alt={file.name} loading="lazy" />
                             ) : isVideoFile(file.name) && category !== 'trash' ? (
                               <video
                                 src={getDownloadUrl(file.name, file.folder ?? effectiveFolder)}
@@ -2749,7 +2772,7 @@ export default function App() {
                   {selected.is_folder ? (
                     <Folder size={52} color="var(--cl-accent)" />
                   ) : isImageFile(selected.name) && category !== 'trash' ? (
-                    <img src={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder)} alt={selected.name} />
+                    <img src={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder, true)} alt={selected.name} />
                   ) : isVideoFile(selected.name) && category !== 'trash' ? (
                     <video src={getDownloadUrl(selected.name, selected.folder ?? effectiveFolder)} muted style={{ width: '100%', height: '100%', objectFit: 'cover' }} />
                   ) : (
